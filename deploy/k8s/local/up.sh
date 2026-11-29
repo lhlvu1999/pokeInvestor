@@ -4,7 +4,14 @@
 #   ./up.sh         install Argo CD, build + load the app image, create the app's
 #                   secret and register the Application
 #   ./up.sh image   rebuild the app image and restart the app
-#   ./up.sh down    remove the Application, the app and Argo CD
+#   ./up.sh down    remove the Applications, the app, Argo CD and the local Git server
+#
+# Where Argo CD reads the manifests from (the default is GitHub, the repo's main):
+#   ./up.sh use-local    read them from THIS machine instead: a small Git server in
+#                        the cluster holds a snapshot of your working folder, so
+#                        uncommitted changes deploy too
+#   ./up.sh push         refresh that snapshot after editing files (local source only)
+#   ./up.sh use-github   go back to GitHub
 #
 # Needs the cluster from pipeline/deploy/argo/local/up.sh (Argo Workflows + the secret
 # the pipeline jobs read). Uses its own kubeconfig
@@ -33,11 +40,72 @@ build_and_load() {
   kind load docker-image "$IMAGE" --name "$CLUSTER"
 }
 
+LOCAL_REPO_URL="git://git-local.local-git.svc.cluster.local/repo.git"
+# What the Applications read (their paths, and what the overlay builds on).
+SNAPSHOT_PATHS=(deploy/k8s/app pipeline/deploy/argo pipeline/deploy/argo-overlays)
+
+# Put a snapshot of the working folder's deploy files into the in-cluster Git server.
+# The commit has a fixed date, author and message, so unchanged files give the same
+# commit and Argo CD sees no change.
+push_snapshot() {
+  local tmp; tmp="$(mktemp -d)"
+  mkdir -p "$tmp/work"
+  for p in "${SNAPSHOT_PATHS[@]}"; do
+    mkdir -p "$tmp/work/$(dirname "$p")"
+    rsync -a --exclude '__pycache__' "$ROOT/$p" "$tmp/work/$(dirname "$p")/"
+  done
+  export GIT_AUTHOR_NAME=local-snapshot GIT_AUTHOR_EMAIL=local@localhost \
+         GIT_COMMITTER_NAME=local-snapshot GIT_COMMITTER_EMAIL=local@localhost \
+         GIT_AUTHOR_DATE="2000-01-01T00:00:00Z" GIT_COMMITTER_DATE="2000-01-01T00:00:00Z"
+  git -C "$tmp/work" init -q -b main
+  git -C "$tmp/work" add -A
+  git -C "$tmp/work" -c commit.gpgsign=false commit -q -m "local snapshot"
+  git clone -q --bare "$tmp/work" "$tmp/repo.git"
+  git -C "$tmp/repo.git" update-server-info
+  tar -C "$tmp" -czf - repo.git | kubectl -n local-git exec -i deploy/git-local -- sh -c \
+    'rm -rf /git/repo.git.new && mkdir -p /git/repo.git.new &&
+     tar xzf - -C /git/repo.git.new --strip-components=1 &&
+     rm -rf /git/repo.git && mv /git/repo.git.new /git/repo.git'
+  echo "snapshot $(git -C "$tmp/work" rev-parse --short HEAD) published to $LOCAL_REPO_URL"
+  rm -rf "$tmp"
+  kubectl -n argocd annotate application poke-investor poke-pipeline \
+    argocd.argoproj.io/refresh=hard --overwrite >/dev/null 2>&1 || true
+}
+
+# Register the two Applications, reading from the given repo URL ("" = as committed).
+apply_applications() {
+  for f in application.yaml pipeline.yaml; do
+    if [[ -n "${1:-}" ]]; then
+      sed -E "s#^( *repoURL:).*#\1 $1#" "$ROOT/deploy/argocd/$f" | kubectl apply -f -
+    else
+      kubectl apply -f "$ROOT/deploy/argocd/$f"
+    fi
+  done
+}
+
 case "${1:-}" in
   down)
-    kubectl -n argocd delete application poke-investor --ignore-not-found --wait=true
+    kubectl -n argocd delete application poke-investor poke-pipeline --ignore-not-found --wait=true
     kubectl delete ns "$APP_NS" --ignore-not-found
+    kubectl delete ns local-git --ignore-not-found
     kubectl delete ns argocd --ignore-not-found
+    exit 0
+    ;;
+  use-local)
+    kubectl apply -f "$HERE/git-local.yaml"
+    kubectl -n local-git rollout status deployment/git-local --timeout=240s
+    push_snapshot
+    apply_applications "$LOCAL_REPO_URL"
+    echo "Argo CD now reads from this machine. After editing files: ./up.sh push"
+    exit 0
+    ;;
+  push)
+    push_snapshot
+    exit 0
+    ;;
+  use-github)
+    apply_applications ""
+    echo "Argo CD now reads from GitHub (main). The local Git server is left running."
     exit 0
     ;;
   image)

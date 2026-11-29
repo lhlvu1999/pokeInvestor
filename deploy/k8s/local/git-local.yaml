@@ -1,0 +1,60 @@
+# A tiny Git server inside the local cluster, so Argo CD can deploy from the files on
+# this machine (including uncommitted changes) instead of from GitHub. Read-only: it
+# serves what `up.sh push` puts in /git; nothing can push to it from the network.
+# Local kind cluster only. The repo lives in an emptyDir, so a restart empties it:
+# run `./up.sh push` again.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: local-git
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: git-local
+  namespace: local-git
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: git-local
+  template:
+    metadata:
+      labels:
+        app: git-local
+    spec:
+      containers:
+        - name: git
+          image: alpine:3.20
+          command: ["sh", "-c"]
+          args:
+            - |
+              apk add --no-cache git git-daemon >/dev/null
+              mkdir -p /git
+              git config --global --add safe.directory '*'
+              exec git daemon --reuseaddr --export-all --base-path=/git --listen=0.0.0.0 --port=9418 /git
+          ports:
+            - name: git
+              containerPort: 9418
+          readinessProbe:
+            tcpSocket: {port: git}
+            initialDelaySeconds: 5
+            periodSeconds: 3
+          volumeMounts:
+            - {name: repo, mountPath: /git}
+      volumes:
+        - name: repo
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: git-local
+  namespace: local-git
+spec:
+  selector:
+    app: git-local
+  ports:
+    - name: git
+      port: 9418
+      targetPort: git
