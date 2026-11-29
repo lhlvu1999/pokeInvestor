@@ -1,0 +1,16 @@
+# Not part of the web app's image. Secrets and local state never go in.
+.git
+.next
+node_modules
+.env
+.env.*
+.vercel
+.claude
+pipeline
+docs
+tests
+deploy
+*.csv
+*.md
+.DS_Store
+coverage

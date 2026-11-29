@@ -1,0 +1,45 @@
+# The pipeline's Argo resources for the local kind cluster (see ../../local/up.sh).
+# It does what up.sh used to do with sed, so Argo CD can apply it:
+#   - the image is the one loaded into kind (poke-pipeline:local);
+#   - Argo 4 renamed `spec.schedule: "x"` to `spec.schedules: ["x"]`;
+#   - the schedules that need something this machine may not have start suspended.
+# Other clusters want their own overlay (their registry image, their Argo version).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: argo
+resources:
+  - ../../argo
+configurations:
+  - kustomizeconfig.yaml
+images:
+  - name: ghcr.io/your-org/poke-pipeline
+    newName: poke-pipeline
+    newTag: local
+patches:
+  - target:
+      kind: CronWorkflow
+    patch: |-
+      - op: add
+        path: /spec/schedules
+        value: []
+      - op: copy
+        from: /spec/schedule
+        path: /spec/schedules/-
+      - op: remove
+        path: /spec/schedule
+  # insights needs your LLM running; refresh-prices needs the app's CRON_TOKEN.
+  # Resume with `argo -n argo cron resume <name>`: Argo CD ignores spec.suspend.
+  - target:
+      kind: CronWorkflow
+      name: poke-pipeline-insights
+    patch: |-
+      - op: add
+        path: /spec/suspend
+        value: true
+  - target:
+      kind: CronWorkflow
+      name: poke-pipeline-refresh-prices
+    patch: |-
+      - op: add
+        path: /spec/suspend
+        value: true

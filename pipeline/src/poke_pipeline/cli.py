@@ -24,6 +24,7 @@ from poke_pipeline import (
     extract,
     floor_alerts,
     price_refresh,
+    run_failure,
     sell_alerts,
     stage_alerts,
     transcripts,
@@ -329,6 +330,25 @@ def cmd_stage_alerts(
         )
     finally:
         close_pool()
+
+
+@app.command("notify-failure")
+def cmd_notify_failure(
+    workflow: str = typer.Option(..., "--workflow", help="Name of the Argo run."),
+    status: str = typer.Option("Failed", "--status", help="How the run ended."),
+    failures: str = typer.Option(
+        "[]", "--failures", help="Argo's {{workflow.failures}} (a JSON list)."
+    ),
+    namespace: str = typer.Option("argo", "--namespace", help="Argo namespace."),
+) -> None:
+    """Post a failed Argo run to ALERT_WEBHOOK_URL. Called by the Argo exit
+    handler after every run that did not succeed. It never fails the run: with no
+    webhook it does nothing, and a webhook that refuses the message is only logged.
+    """
+    sent = run_failure.notify(workflow, status, failures, namespace)
+    typer.echo(
+        "notify-failure: alert sent" if sent else "notify-failure: nothing sent"
+    )
 
 
 @app.command("catalog-sync")

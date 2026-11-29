@@ -1,0 +1,70 @@
+# The web app. Secrets (DATABASE_URL, optional APP_PASSWORD, ...) come from the
+# `poke-investor` Secret, which is created out-of-band and never lives in git.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: poke-investor
+  labels:
+    app.kubernetes.io/name: poke-investor
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: poke-investor
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: poke-investor
+    spec:
+      containers:
+        - name: web
+          image: poke-investor:local            # loaded straight into kind; use your registry elsewhere
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 3000
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: poke-investor
+                  key: DATABASE_URL
+            - name: APP_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: poke-investor, key: APP_PASSWORD, optional: true}
+            - name: APP_SESSION_SECRET
+              valueFrom:
+                secretKeyRef: {name: poke-investor, key: APP_SESSION_SECRET, optional: true}
+            - name: APP_ALLOWED_HOSTS
+              valueFrom:
+                secretKeyRef: {name: poke-investor, key: APP_ALLOWED_HOSTS, optional: true}
+            - name: CRON_TOKEN
+              valueFrom:
+                secretKeyRef: {name: poke-investor, key: CRON_TOKEN, optional: true}
+          readinessProbe:
+            httpGet: {path: /login, port: http}
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /login, port: http}
+            initialDelaySeconds: 20
+            periodSeconds: 20
+            failureThreshold: 3
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {cpu: "1", memory: 1Gi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+            runAsNonRoot: true
+            runAsUser: 1000
+          volumeMounts:
+            - {name: next-cache, mountPath: /app/.next/cache}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: next-cache
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}

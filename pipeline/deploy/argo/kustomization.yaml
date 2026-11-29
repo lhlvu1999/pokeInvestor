@@ -1,0 +1,16 @@
+# The Argo Workflows resources for the pipeline, as one unit: the shared template,
+# the saved tasks and the schedules. `kubectl apply -k .` (or Argo CD) applies them
+# all. secret.example.yaml is deliberately not here: the secret never lives in git.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - workflowtemplate.yaml
+  - tasks.yaml
+  - cronworkflow-backfill.yaml
+  - cronworkflow-catalog-sync.yaml
+  - cronworkflow-discover.yaml
+  - cronworkflow-insights.yaml
+  - cronworkflow-refresh-prices.yaml
+  - cronworkflow-transcripts.yaml
+  - cronworkflow-watchlist-alerts.yaml
+  - cronworkflow-weekly-digest.yaml
