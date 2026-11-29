@@ -1,0 +1,26 @@
+# Registers the web app with Argo CD: it deploys deploy/k8s/app from this repo's
+# main branch into the `poke-app` namespace, keeps it in sync (an edit in the cluster
+# is reverted, a removed file is pruned) and shows its health in the Argo CD UI.
+#
+# The secret the app reads (`poke-investor`: DATABASE_URL, ...) is not in git;
+# deploy/k8s/local/up.sh creates it.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: poke-investor
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/lhlvu1999/pokeInvestor.git
+    targetRevision: main
+    path: deploy/k8s/app
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: poke-app
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true

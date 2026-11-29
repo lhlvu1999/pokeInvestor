@@ -15,6 +15,7 @@ spec:
     secondsAfterFailure: 604800                # keep failed pods a week for debugging
   podGC:
     strategy: OnPodSuccess
+  onExit: notify-exit                          # tells ALERT_WEBHOOK_URL when a run fails
   arguments:
     parameters:
       - name: phase
@@ -66,6 +67,51 @@ spec:
                 name: poke-pipeline
                 key: CRON_TOKEN
                 optional: true                 # only `refresh-prices`: must equal the app's CRON_TOKEN
+        # LLM settings for `insights`. All optional: leave a key out of the secret to
+        # use the pipeline's default (OpenAI). For a local Ollama / LM Studio set
+        # OPENAI_BASE_URL to an address the cluster can reach, not localhost.
+          - name: OPENAI_BASE_URL
+            valueFrom:
+              secretKeyRef:
+                name: poke-pipeline
+                key: OPENAI_BASE_URL
+                optional: true
+          - name: LLM_MODEL
+            valueFrom:
+              secretKeyRef:
+                name: poke-pipeline
+                key: LLM_MODEL
+                optional: true
+          - name: LLM_TEMPERATURE
+            valueFrom:
+              secretKeyRef:
+                name: poke-pipeline
+                key: LLM_TEMPERATURE
+                optional: true
+          - name: LLM_TIMEOUT_SEC
+            valueFrom:
+              secretKeyRef:
+                name: poke-pipeline
+                key: LLM_TIMEOUT_SEC
+                optional: true
+          - name: LLM_CONTEXT_TOKENS
+            valueFrom:
+              secretKeyRef:
+                name: poke-pipeline
+                key: LLM_CONTEXT_TOKENS
+                optional: true
+          - name: LLM_MAX_OUTPUT_TOKENS
+            valueFrom:
+              secretKeyRef:
+                name: poke-pipeline
+                key: LLM_MAX_OUTPUT_TOKENS
+                optional: true
+        # The root filesystem is read-only (see securityContext), so anything that
+        # downloads or unpacks a file needs a writable place: `catalog-sync` fetches
+        # the daily price archive. A scratch volume at /tmp, wiped with the pod.
+        volumeMounts:
+          - name: tmp
+            mountPath: /tmp
         resources:
           requests:
             cpu: "100m"
@@ -73,6 +119,54 @@ spec:
           limits:
             cpu: "1"
             memory: "1Gi"
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop: ["ALL"]
+          runAsNonRoot: true
+          runAsUser: 1000
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 1Gi
+
+    # Runs after every run (onExit). Posts only when the run did not succeed.
+    - name: notify-exit
+      steps:
+        - - name: notify
+            template: notify
+            when: "{{workflow.status}} != Succeeded"
+
+    - name: notify
+      container:
+        image: ghcr.io/your-org/poke-pipeline:latest   # keep the same as `run` above
+        imagePullPolicy: IfNotPresent
+        command: ["poke-pipeline"]
+        args:
+          - "notify-failure"
+          - "--workflow"
+          - "{{workflow.name}}"
+          - "--status"
+          - "{{workflow.status}}"
+          - "--namespace"
+          - "{{workflow.namespace}}"
+          - "--failures"
+          - "{{workflow.failures}}"
+        env:
+          - name: ALERT_WEBHOOK_URL
+            valueFrom:
+              secretKeyRef:
+                name: poke-pipeline
+                key: ALERT_WEBHOOK_URL
+                optional: true                 # no webhook: nothing is sent
+        resources:
+          requests:
+            cpu: "50m"
+            memory: "128Mi"
+          limits:
+            cpu: "500m"
+            memory: "256Mi"
         securityContext:
           allowPrivilegeEscalation: false
           readOnlyRootFilesystem: true

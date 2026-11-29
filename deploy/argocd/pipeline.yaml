@@ -1,0 +1,35 @@
+# Registers the pipeline's Argo Workflows resources (the shared template, the saved
+# tasks and the 8 schedules) with Argo CD, so the schedules, the runs they start and
+# those runs' pods show up in the Argo CD UI next to the web app, and a failed run
+# turns red there.
+#
+# Argo CD only manages the *definitions* (git -> cluster). Runs, logs and retries stay
+# in the Argo Workflows UI. The secret the jobs read (`poke-pipeline`) is not in git;
+# pipeline/deploy/argo/local/up.sh creates it.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: poke-pipeline
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/lhlvu1999/pokeInvestor.git
+    targetRevision: main
+    path: pipeline/deploy/argo-overlays/local   # the local kind cluster's flavour
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: argo
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - RespectIgnoreDifferences=true
+  # Pausing and resuming a schedule (`argo cron suspend|resume`) is a runtime
+  # decision, not something git should undo.
+  ignoreDifferences:
+    - group: argoproj.io
+      kind: CronWorkflow
+      jsonPointers:
+        - /spec/suspend

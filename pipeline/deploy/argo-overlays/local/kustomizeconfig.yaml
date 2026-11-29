@@ -1,0 +1,5 @@
+# Kustomize only knows the image field of built-in kinds. This tells it where a
+# WorkflowTemplate keeps its container images.
+images:
+  - path: spec/templates/container/image
+    kind: WorkflowTemplate

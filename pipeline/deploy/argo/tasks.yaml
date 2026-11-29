@@ -1,0 +1,354 @@
+# One saved task per pipeline phase, so a run is a single name with nothing to type:
+#
+#   argo -n argo submit --from workflowtemplate/poke-task-catalog-sync --watch
+#
+# or in the Argo UI: Workflow Templates -> pick the task -> Submit.
+#
+# Each is a thin wrapper around the shared `poke-pipeline` template (image, secrets,
+# retries, /tmp volume live there, once). The settings that a templateRef does not
+# carry over (service account, cleanup) are repeated here: keep them in step with
+# workflowtemplate.yaml. To add a task, copy one block and change the phase.
+# A failed run posts to ALERT_WEBHOOK_URL (the `exit` step), like the scheduled ones.
+# The scheduled runs (cronworkflow-*.yaml) are separate and unchanged.
+---
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata:
+  name: poke-task-backfill
+  labels:
+    app: poke-pipeline
+    kind: task
+  annotations:
+    workflows.argoproj.io/title: "Backfill new sources"
+    workflows.argoproj.io/description: "Loads recent videos for newly added YouTube sources. Skips sources already backfilled; scheduled every 30 min."
+spec:
+  entrypoint: main
+  serviceAccountName: argo-workflow            # same as workflowtemplate.yaml
+  ttlStrategy:
+    secondsAfterCompletion: 86400
+    secondsAfterFailure: 604800
+  podGC:
+    strategy: OnPodSuccess
+  onExit: exit
+  templates:
+    - name: exit
+      steps:
+        - - name: notify
+            templateRef:
+              name: poke-pipeline
+              template: notify
+            when: "{{workflow.status}} != Succeeded"
+    - name: main
+      steps:
+        - - name: run
+            templateRef:
+              name: poke-pipeline
+              template: run
+            arguments:
+              parameters:
+                - name: phase
+                  value: backfill
+---
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata:
+  name: poke-task-discover
+  labels:
+    app: poke-pipeline
+    kind: task
+  annotations:
+    workflows.argoproj.io/title: "Discover videos"
+    workflows.argoproj.io/description: "Checks each YouTube source's feed for new videos. Cheap; scheduled hourly."
+spec:
+  entrypoint: main
+  serviceAccountName: argo-workflow            # same as workflowtemplate.yaml
+  ttlStrategy:
+    secondsAfterCompletion: 86400
+    secondsAfterFailure: 604800
+  podGC:
+    strategy: OnPodSuccess
+  onExit: exit
+  templates:
+    - name: exit
+      steps:
+        - - name: notify
+            templateRef:
+              name: poke-pipeline
+              template: notify
+            when: "{{workflow.status}} != Succeeded"
+    - name: main
+      steps:
+        - - name: run
+            templateRef:
+              name: poke-pipeline
+              template: run
+            arguments:
+              parameters:
+                - name: phase
+                  value: discover
+---
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata:
+  name: poke-task-transcripts
+  labels:
+    app: poke-pipeline
+    kind: task
+  annotations:
+    workflows.argoproj.io/title: "Fetch transcripts"
+    workflows.argoproj.io/description: "Downloads transcripts for newly discovered videos (YouTube captions). Scheduled every 15 min."
+spec:
+  entrypoint: main
+  serviceAccountName: argo-workflow            # same as workflowtemplate.yaml
+  ttlStrategy:
+    secondsAfterCompletion: 86400
+    secondsAfterFailure: 604800
+  podGC:
+    strategy: OnPodSuccess
+  onExit: exit
+  templates:
+    - name: exit
+      steps:
+        - - name: notify
+            templateRef:
+              name: poke-pipeline
+              template: notify
+            when: "{{workflow.status}} != Succeeded"
+    - name: main
+      steps:
+        - - name: run
+            templateRef:
+              name: poke-pipeline
+              template: run
+            arguments:
+              parameters:
+                - name: phase
+                  value: transcripts
+---
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata:
+  name: poke-task-insights
+  labels:
+    app: poke-pipeline
+    kind: task
+  annotations:
+    workflows.argoproj.io/title: "Extract insights"
+    workflows.argoproj.io/description: "Runs the LLM over new transcripts. Needs OPENAI_API_KEY in the poke-pipeline secret and an LLM the cluster can reach (a local Ollama on localhost is not)."
+spec:
+  entrypoint: main
+  serviceAccountName: argo-workflow            # same as workflowtemplate.yaml
+  ttlStrategy:
+    secondsAfterCompletion: 86400
+    secondsAfterFailure: 604800
+  podGC:
+    strategy: OnPodSuccess
+  onExit: exit
+  templates:
+    - name: exit
+      steps:
+        - - name: notify
+            templateRef:
+              name: poke-pipeline
+              template: notify
+            when: "{{workflow.status}} != Succeeded"
+    - name: main
+      steps:
+        - - name: run
+            templateRef:
+              name: poke-pipeline
+              template: run
+            arguments:
+              parameters:
+                - name: phase
+                  value: insights
+---
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata:
+  name: poke-task-watchlist-alerts
+  labels:
+    app: poke-pipeline
+    kind: task
+  annotations:
+    workflows.argoproj.io/title: "Watchlist alerts"
+    workflows.argoproj.io/description: "Buy-target, sell-target, price-floor and 'usual low point' alerts via the webhook. Scheduled daily 02:00 UTC."
+spec:
+  entrypoint: main
+  serviceAccountName: argo-workflow            # same as workflowtemplate.yaml
+  ttlStrategy:
+    secondsAfterCompletion: 86400
+    secondsAfterFailure: 604800
+  podGC:
+    strategy: OnPodSuccess
+  onExit: exit
+  templates:
+    - name: exit
+      steps:
+        - - name: notify
+            templateRef:
+              name: poke-pipeline
+              template: notify
+            when: "{{workflow.status}} != Succeeded"
+    - name: main
+      steps:
+        - - name: run
+            templateRef:
+              name: poke-pipeline
+              template: run
+            arguments:
+              parameters:
+                - name: phase
+                  value: watchlist-alerts
+---
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata:
+  name: poke-task-weekly-digest
+  labels:
+    app: poke-pipeline
+    kind: task
+  annotations:
+    workflows.argoproj.io/title: "Weekly digest"
+    workflows.argoproj.io/description: "One weekly summary message via the webhook. Read-only. Scheduled Mondays 02:00 UTC."
+spec:
+  entrypoint: main
+  serviceAccountName: argo-workflow            # same as workflowtemplate.yaml
+  ttlStrategy:
+    secondsAfterCompletion: 86400
+    secondsAfterFailure: 604800
+  podGC:
+    strategy: OnPodSuccess
+  onExit: exit
+  templates:
+    - name: exit
+      steps:
+        - - name: notify
+            templateRef:
+              name: poke-pipeline
+              template: notify
+            when: "{{workflow.status}} != Succeeded"
+    - name: main
+      steps:
+        - - name: run
+            templateRef:
+              name: poke-pipeline
+              template: run
+            arguments:
+              parameters:
+                - name: phase
+                  value: weekly-digest
+---
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata:
+  name: poke-task-refresh-prices
+  labels:
+    app: poke-pipeline
+    kind: task
+  annotations:
+    workflows.argoproj.io/title: "Refresh prices"
+    workflows.argoproj.io/description: "Asks the web app to refresh market prices for what you hold. Needs APP_URL and CRON_TOKEN in the poke-pipeline secret."
+spec:
+  entrypoint: main
+  serviceAccountName: argo-workflow            # same as workflowtemplate.yaml
+  ttlStrategy:
+    secondsAfterCompletion: 86400
+    secondsAfterFailure: 604800
+  podGC:
+    strategy: OnPodSuccess
+  onExit: exit
+  templates:
+    - name: exit
+      steps:
+        - - name: notify
+            templateRef:
+              name: poke-pipeline
+              template: notify
+            when: "{{workflow.status}} != Succeeded"
+    - name: main
+      steps:
+        - - name: run
+            templateRef:
+              name: poke-pipeline
+              template: run
+            arguments:
+              parameters:
+                - name: phase
+                  value: refresh-prices
+---
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata:
+  name: poke-task-catalog-sync
+  labels:
+    app: poke-pipeline
+    kind: task
+  annotations:
+    workflows.argoproj.io/title: "Catalogue sync"
+    workflows.argoproj.io/description: "Pokemon sets, sealed prices and set totals from TCGCSV; links held items to the catalogue. Scheduled daily 21:00 UTC; about 10 min the first time."
+spec:
+  entrypoint: main
+  serviceAccountName: argo-workflow            # same as workflowtemplate.yaml
+  ttlStrategy:
+    secondsAfterCompletion: 86400
+    secondsAfterFailure: 604800
+  podGC:
+    strategy: OnPodSuccess
+  onExit: exit
+  templates:
+    - name: exit
+      steps:
+        - - name: notify
+            templateRef:
+              name: poke-pipeline
+              template: notify
+            when: "{{workflow.status}} != Succeeded"
+    - name: main
+      steps:
+        - - name: run
+            templateRef:
+              name: poke-pipeline
+              template: run
+            arguments:
+              parameters:
+                - name: phase
+                  value: catalog-sync
+---
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata:
+  name: poke-task-catalog-backfill
+  labels:
+    app: poke-pipeline
+    kind: task
+  annotations:
+    workflows.argoproj.io/title: "Catalogue price-history backfill (one-off)"
+    workflows.argoproj.io/description: "Loads price history from the daily archive, one file at a time. About 50 min, once. Not scheduled; safe to stop and run again."
+spec:
+  entrypoint: main
+  serviceAccountName: argo-workflow            # same as workflowtemplate.yaml
+  ttlStrategy:
+    secondsAfterCompletion: 86400
+    secondsAfterFailure: 604800
+  podGC:
+    strategy: OnPodSuccess
+  onExit: exit
+  templates:
+    - name: exit
+      steps:
+        - - name: notify
+            templateRef:
+              name: poke-pipeline
+              template: notify
+            when: "{{workflow.status}} != Succeeded"
+    - name: main
+      steps:
+        - - name: run
+            templateRef:
+              name: poke-pipeline
+              template: run
+            arguments:
+              parameters:
+                - name: phase
+                  value: catalog-backfill
