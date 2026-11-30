@@ -94,6 +94,11 @@ const SECTIONS: Section[] = [
         description: "How much of your result is you and how much is the market",
       },
       {
+        href: "/analytics/realizable",
+        label: "Realizable",
+        description: "What your stock would probably bring in, going by how your sales compared with prices",
+      },
+      {
         href: "/analytics/exposure",
         label: "Exposure",
         description: "What your stock is made of, and how far prices like it have moved",
