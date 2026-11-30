@@ -26,6 +26,7 @@ def cand(
     currency: str = "VND",
     price_currency: str | None = None,
     alerted: bool = False,
+    via: str | None = None,
 ) -> Candidate:
     return Candidate(
         id=id,
@@ -35,6 +36,7 @@ def cand(
         price_minor=price,
         price_currency=price_currency or currency,
         alerted=alerted,
+        via=via,
     )
 
 
@@ -130,9 +132,73 @@ def test_message_says_right_at_target_when_equal() -> None:
     assert "right at your target" in build_message((cand(target=100, price=100),))
 
 
+def test_message_says_where_a_watched_cards_price_came_from() -> None:
+    msg = build_message((cand(target=10_000, price=9_000, currency="USD", via="SNKRDUNK ask"),))
+    assert "now $90.00 SNKRDUNK ask (10.0% below your target of $100.00)" in msg
+
+
+def test_message_for_an_item_price_names_no_source() -> None:
+    msg = build_message((cand(target=100, price=90),))
+    assert "SNKRDUNK" not in msg
+
+
 def test_message_pluralises() -> None:
     msg = build_message((cand(id="a"), cand(id="b", name="Other")))
     assert "2 products have" in msg
+
+
+# ── fetch_candidates ────────────────────────────────────────────────────
+
+
+def _conn_returning(rows: list[dict[str, Any]]) -> MagicMock:
+    conn = MagicMock()
+    cur = conn.cursor.return_value.__enter__.return_value
+    cur.fetchall.return_value = rows
+    return conn
+
+
+def test_fetch_maps_rows_including_where_a_watched_cards_price_came_from() -> None:
+    conn = _conn_returning(
+        [
+            {
+                "id": "w1",
+                "name": "Item entry",
+                "target": 2_500_000,
+                "currency": "VND",
+                "price": 2_000_000,
+                "price_currency": "VND",
+                "alerted": False,
+                "via": None,
+            },
+            {
+                "id": "w2",
+                "name": "Watched card",
+                "target": 10_000,
+                "currency": "USD",
+                "price": 9_500,
+                "price_currency": "USD",
+                "alerted": True,
+                "via": "SNKRDUNK ask",
+            },
+        ]
+    )
+    got = wa.fetch_candidates(conn)
+    assert [c.id for c in got] == ["w1", "w2"]
+    assert got[0].via is None and got[0].alerted is False
+    assert got[1].via == "SNKRDUNK ask" and got[1].alerted is True
+    assert got[1].price_minor == 9_500 and got[1].price_currency == "USD"
+
+
+def test_fetch_only_trusts_a_watched_cards_recent_ask() -> None:
+    conn = _conn_returning([])
+    wa.fetch_candidates(conn)
+    cur = conn.cursor.return_value.__enter__.return_value
+    sql, params = cur.execute.call_args.args
+    # The ask is compared by age, with the same limit the web app uses ...
+    assert params == (wa.ASK_MAX_AGE_DAYS,)
+    assert "w.ask_at >= now() - make_interval(days => %s)" in sql
+    # ... and a card tracked on SNKRDUNK is never priced from an item instead.
+    assert "w.snkrdunk_id IS NULL" in sql
 
 
 # ── run ─────────────────────────────────────────────────────────────────

@@ -35,11 +35,12 @@ export function WatchlistRowActions({
         kind: "success",
         message: `Marked "${entryName}" as bought — logging the transaction now`,
       });
-      // If we have a linked item, jump straight to the pre-filled buy
-      // form. Otherwise the user can create the item first via the
-      // ItemPicker's inline-create.
-      const url = linkedItemId
-        ? `/transactions/new?itemId=${linkedItemId}&type=buy`
+      // If we have an item (linked, or made now for a card tracked on SNKRDUNK),
+      // jump straight to the pre-filled buy form. Otherwise the user can create
+      // the item first via the ItemPicker's inline-create.
+      const itemId = res.data.itemId ?? linkedItemId;
+      const url = itemId
+        ? `/transactions/new?itemId=${itemId}&type=buy`
         : `/transactions/new?type=buy`;
       router.push(url);
     });

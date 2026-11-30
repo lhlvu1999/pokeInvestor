@@ -44,6 +44,8 @@ export type AttentionInput = {
   /** Held items whose market price has fallen to or below their price floor. */
   floorHits?: { count: number; names: string[] };
   watchlist: { count: number; names: string[] };
+  /** Watched SNKRDUNK cards whose lowest ask is at or below your buy target. */
+  watchTargets?: { count: number; names: string[] };
   /** Entries that look like slips (see calc/data_checks). */
   dataChecks?: { count: number; freeSales: number };
   /** Days since the last backup (null = never), and whether there is anything to lose. */
@@ -78,6 +80,7 @@ export function buildAttentionItems(input: AttentionInput): AttentionItem[] {
     sellTargets,
     floorHits,
     watchlist,
+    watchTargets,
     dataChecks,
     backup,
   } = input;
@@ -201,6 +204,19 @@ export function buildAttentionItems(input: AttentionInput): AttentionItem[] {
       detail: nameList(sellTargets.names, sellTargets.count),
       href: "/offer",
       cta: "Offer",
+    });
+  }
+
+  // 4b. A card you want to buy is at the price you set. Good news you can act
+  //     on today, and the ask can move again, so it sits next to the sell target.
+  if (watchTargets && watchTargets.count > 0) {
+    items.push({
+      key: "watch-targets",
+      tone: "good",
+      title: `${watchTargets.count} watched ${plural(watchTargets.count, "card is", "cards are")} at your buy target`,
+      detail: nameList(watchTargets.names, watchTargets.count),
+      href: "/watchlist",
+      cta: "Open",
     });
   }
 

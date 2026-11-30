@@ -138,7 +138,11 @@ watchlist_items
   added_at timestamptz, hit_at timestamptz null,
   target_alerted_at timestamptz null,  -- set when the daily check alerted that the linked item's price reached the target; cleared if it rises back above
   stage_alert boolean,  -- opt-in: alert when the product reaches the age earlier launches of its kind typically bottomed
-  stage_alerted_at timestamptz null  -- set when that alert was sent (once per product)
+  stage_alerted_at timestamptz null,  -- set when that alert was sent (once per product)
+  snkrdunk_id text null, snkrdunk_grade text null, snkrdunk_title text null,  -- a card you do NOT own, tracked on SNKRDUNK (target is then in USD)
+  ask_cents integer null, ask_currency varchar(3) null, ask_at timestamptz null,  -- its lowest ask at the last good reading
+  ask_low_cents integer null, ask_low_at timestamptz null,  -- lowest ask seen since tracking began
+  ask_checked_at timestamptz null, ask_message text null  -- when SNKRDUNK was last asked, and why that gave no price
   -- Active entries have hit_at IS NULL. When the user buys the product,
   -- hit_at is set (row kept for history). A market price reaching the
   -- target only sets target_alerted_at (a notification, not a purchase).

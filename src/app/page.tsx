@@ -47,6 +47,7 @@ import { getTagContext } from "@/lib/server/set_tags";
 import { getSellCandidates } from "@/lib/server/sell_scorecard";
 import { getCostMethod, getDisplayCurrency } from "@/lib/server/settings";
 import { listWatchlist } from "@/lib/server/watchlist";
+import { watchStanding } from "@/lib/calc/watch_ask";
 
 /** A sell candidate must clear this to be raised on the dashboard. Matches
  * the "red" threshold on the Insights scorecard, so the two never disagree
@@ -178,6 +179,19 @@ export default async function DashboardPage({
   const bullishWatch = watchlistRows.filter(
     (r) => r.bullish > 0 && r.bullish > r.bearish,
   );
+  // Cards you only watch, tracked on SNKRDUNK, whose ask is at your target today.
+  const watchAtTarget = watchlistRows.filter(
+    (r) =>
+      r.entry.snkrdunkId != null &&
+      watchStanding({
+        targetCents: r.entry.targetBuyPriceCents,
+        targetCurrency: r.entry.currency,
+        askCents: r.entry.askCents,
+        askCurrency: r.entry.askCurrency,
+        askAt: r.entry.askAt,
+        now,
+      }).state === "reached",
+  );
 
   const attention = buildAttentionItems({
     now,
@@ -204,6 +218,10 @@ export default async function DashboardPage({
     watchlist: {
       count: bullishWatch.length,
       names: bullishWatch.map((r) => r.entry.name),
+    },
+    watchTargets: {
+      count: watchAtTarget.length,
+      names: watchAtTarget.map((r) => r.entry.name),
     },
     backup: {
       daysSince: daysSinceBackup(lastBackupAt, now),
