@@ -3,6 +3,7 @@ export const dynamic = "force-dynamic";
 import { ButtonLink, EmptyState } from "@/components/ui";
 import { getDashboardData } from "@/lib/server/portfolio";
 import { listPriceRefreshTargets } from "@/lib/server/prices";
+import { pendingHoldSummary } from "@/lib/server/price_holds";
 import { getDisplayCurrency } from "@/lib/server/settings";
 import { BulkPriceRefresh } from "./BulkPriceRefresh";
 import { ItemsTable } from "./ItemsTable";
@@ -12,6 +13,7 @@ export default async function ItemsPage() {
   const { items, converted } = await getDashboardData(displayCurrency);
   // Held items only — no point spending eBay quota on fully-sold positions.
   const refreshTargets = await listPriceRefreshTargets(true);
+  const held = await pendingHoldSummary().catch(() => ({ count: 0, names: [] as string[] }));
 
   return (
     <div className="flex flex-col gap-6">
@@ -34,6 +36,11 @@ export default async function ItemsPage() {
           <ButtonLink href="/items/snkrdunk" variant="secondary">
             Link slabs to SNKRDUNK
           </ButtonLink>
+          {held.count > 0 && (
+            <ButtonLink href="/items/held-prices" variant="secondary">
+              Held prices ({held.count})
+            </ButtonLink>
+          )}
           <ButtonLink href="/stock-count" variant="secondary">
             Count stock
           </ButtonLink>

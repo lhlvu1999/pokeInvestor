@@ -20,6 +20,7 @@ import {
 } from "@/lib/server/prices";
 import { DEFAULT_SNKRDUNK_GRADE, SNKRDUNK_GRADES } from "@/lib/calc/snkrdunk";
 import { formatAmount } from "@/lib/currency";
+import { describeHold } from "@/lib/calc/price_guard";
 import { useToast } from "@/components/Toast";
 import { Select, TextInput } from "@/components/ui";
 import {
@@ -87,9 +88,11 @@ export function SnkrdunkPanel({
       setResult(res.data);
       toast.show({
         kind: res.data.saved ? "success" : "info",
-        message: res.data.saved
-          ? `Saved ${formatAmount(res.data.priceCents, res.data.currency)} from SNKRDUNK`
-          : `Ask is ${formatAmount(res.data.priceCents, res.data.currency)}; not saved, this slab is valued at your last sale`,
+        message: res.data.held
+          ? describeHold("snkrdunk", res.data.currency, res.data.held)
+          : res.data.saved
+            ? `Saved ${formatAmount(res.data.priceCents, res.data.currency)} from SNKRDUNK`
+            : `Ask is ${formatAmount(res.data.priceCents, res.data.currency)}; not saved, this slab is valued at your last sale`,
       });
       router.refresh();
     });
@@ -165,10 +168,17 @@ export function SnkrdunkPanel({
               Page: {result.title}
             </div>
           )}
-          {!result.saved && (
+          {result.held ? (
             <div className="text-[11px] text-amber-700 dark:text-amber-400">
-              Not saved: this slab is valued at your last sale.
+              {describeHold("snkrdunk", result.currency, result.held)} Approve or reject it
+              above.
             </div>
+          ) : (
+            !result.saved && (
+              <div className="text-[11px] text-amber-700 dark:text-amber-400">
+                Not saved: this slab is valued at your last sale.
+              </div>
+            )
           )}
         </div>
       )}

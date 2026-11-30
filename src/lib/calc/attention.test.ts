@@ -413,3 +413,46 @@ describe("price floor row", () => {
     expect(keys.indexOf("price-floors")).toBeLessThan(keys.indexOf("sell"));
   });
 });
+
+describe("held prices row", () => {
+  const base = {
+    now: new Date("2026-11-30T00:00:00Z"),
+    formatMoney: (m: number) => String(m),
+    pending: null,
+    unpriced: { count: 0, costDisplay: 0 },
+    latestPriceAt: null,
+    sell: { count: 0, names: [] },
+    watchlist: { count: 0, names: [] },
+  };
+  it("is absent when no price is waiting", () => {
+    expect(buildAttentionItems({ ...base, priceHolds: { count: 0, names: [] } })).toEqual([]);
+    expect(buildAttentionItems(base)).toEqual([]);
+  });
+  it("says how many, names the items and links to the review page", () => {
+    const [one] = buildAttentionItems({ ...base, priceHolds: { count: 1, names: ["Rayquaza"] } });
+    expect(one).toMatchObject({
+      key: "price-holds",
+      tone: "warn",
+      title: "1 price held for review",
+      href: "/items/held-prices",
+      cta: "Review",
+    });
+    expect(one.detail).toContain("Rayquaza");
+    const [many] = buildAttentionItems({
+      ...base,
+      priceHolds: { count: 4, names: ["A", "B", "C", "D"] },
+    });
+    expect(many.title).toBe("4 prices held for review");
+    expect(many.detail).toContain("A, B +2 more");
+  });
+  it("sits with the price problems, ahead of the signals to look at", () => {
+    const keys = buildAttentionItems({
+      ...base,
+      unpriced: { count: 2, costDisplay: 10 },
+      sell: { count: 1, names: ["X"] },
+      priceHolds: { count: 1, names: ["ETB"] },
+    }).map((r) => r.key);
+    expect(keys.indexOf("price-holds")).toBeLessThan(keys.indexOf("unpriced"));
+    expect(keys.indexOf("price-holds")).toBeLessThan(keys.indexOf("sell"));
+  });
+});

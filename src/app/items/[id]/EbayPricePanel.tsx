@@ -19,6 +19,7 @@ import {
   type EbayRefreshResult,
 } from "@/lib/server/prices";
 import { formatAmount } from "@/lib/currency";
+import { describeHold } from "@/lib/calc/price_guard";
 import { useToast } from "@/components/Toast";
 
 const CONFIDENCE_STYLE: Record<string, string> = {
@@ -59,10 +60,14 @@ export function EbayPricePanel({
       }
       setResult(res.data);
       if (!res.data.skipped) {
-        toast.show({
-          kind: "success",
-          message: `Saved ${formatAmount(res.data.priceCents, res.data.currency)} from eBay`,
-        });
+        toast.show(
+          res.data.held
+            ? { kind: "info", message: describeHold("ebay", res.data.currency, res.data.held) }
+            : {
+                kind: "success",
+                message: `Saved ${formatAmount(res.data.priceCents, res.data.currency)} from eBay`,
+              },
+        );
         router.refresh();
       }
     });
@@ -134,6 +139,11 @@ export function EbayPricePanel({
             {result.skipped && (
               <span className="text-[11px] text-rose-600 dark:text-rose-400">
                 not saved
+              </span>
+            )}
+            {result.held && (
+              <span className="text-[11px] text-amber-700 dark:text-amber-400">
+                held for review, not saved yet
               </span>
             )}
           </div>

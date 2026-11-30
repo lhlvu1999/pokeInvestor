@@ -58,6 +58,14 @@ market_prices
   fetched_at timestamptz
   -- Time-series. For "current price" pick MAX(fetched_at) per item.
 
+price_holds
+  id uuid, item_id uuid → items, source text (as market_prices.source),
+  price_cents integer, currency varchar(3), baseline_cents integer,
+  first_seen_at timestamptz, last_seen_at timestamptz,
+  status text ('pending' | 'approved' | 'rejected' | 'confirmed' | 'dismissed'), resolved_at timestamptz
+  -- Automated prices NOT used for valuation because they moved by 1.5x or more from the
+  -- last price from the same source. 'pending' ones wait for a decision.
+
 catalog_sets
   group_id bigint PK, category_id integer (3 English, 85 Japanese),
   language text ('en' | 'ja'), name text, abbreviation text,

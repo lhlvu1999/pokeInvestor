@@ -6,7 +6,7 @@
  * how to report. Pure, so those rules can be tested without eBay or a database.
  */
 
-export type RefreshStatus = "saved" | "skipped" | "no_data" | "error" | "cooldown";
+export type RefreshStatus = "saved" | "skipped" | "no_data" | "error" | "cooldown" | "held";
 
 export type RefreshOutcome = {
   itemName: string;
@@ -46,6 +46,8 @@ export type RefreshSummary = {
   noData: number;
   errors: number;
   cooldown: number;
+  /** Prices that moved so much from the last one that they await review, not stored. */
+  held: number;
   stopped: StoppedBecause;
   firstError: string | null;
   /** Items that did not get a price and may need attention (at most 20). */
@@ -70,6 +72,7 @@ export async function runRefresh(
     noData: 0,
     errors: 0,
     cooldown: 0,
+    held: 0,
     stopped: targets.length > opts.maxItems ? "limit" : null,
     firstError: null,
     problems: [],
@@ -95,11 +98,15 @@ export async function runRefresh(
       else if (o.status === "skipped") sum.skipped += 1;
       else if (o.status === "no_data") sum.noData += 1;
       else if (o.status === "cooldown") sum.cooldown += 1;
+      else if (o.status === "held") sum.held += 1;
       else {
         sum.errors += 1;
         sum.firstError ??= o.message ?? "error";
       }
-      if ((o.status === "skipped" || o.status === "no_data" || o.status === "error") && sum.problems.length < MAX_PROBLEMS) {
+      if (
+        (o.status === "skipped" || o.status === "no_data" || o.status === "error" || o.status === "held") &&
+        sum.problems.length < MAX_PROBLEMS
+      ) {
         sum.problems.push({ name: o.itemName, status: o.status, message: o.message ?? null });
       }
     }

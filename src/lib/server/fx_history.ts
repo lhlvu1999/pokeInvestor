@@ -61,6 +61,35 @@ async function inPool<T, R>(items: T[], size: number, fn: (t: T) => Promise<R>):
   return out;
 }
 
+/** The stored rates from `from` to `to` (inclusive), by day. */
+async function readStoredRange(from: string, to: string): Promise<Map<string, DayRates>> {
+  const rows = await db
+    .select()
+    .from(fxHistory)
+    .where(and(between(fxHistory.day, from, to)));
+  const m = new Map<string, DayRates>();
+  for (const r of rows) {
+    const rates = m.get(r.day) ?? { USD: 1 };
+    rates[r.quote] = r.rate;
+    m.set(r.day, rates);
+  }
+  return m;
+}
+
+/**
+ * Rates already stored for each of `days`, plus the few days before each so a
+ * missing day can fall back to the closest earlier one. NEVER fetches: nothing
+ * leaves this machine. For a screen that must not call out on its own.
+ */
+export async function loadStoredDayRates(
+  days: readonly string[],
+): Promise<Map<string, DayRates>> {
+  if (days.length === 0) return new Map();
+  const sorted = [...new Set(days)].sort();
+  const from = dayKey(new Date(Date.parse(`${sorted[0]}T00:00:00Z`) - MAX_FALLBACK_DAYS * DAY_MS));
+  return readStoredRange(from, sorted[sorted.length - 1]);
+}
+
 /**
  * Rates for each of `days` ("YYYY-MM-DD"), plus the few days before each so a
  * missing day can fall back to the closest earlier one. Days not stored yet are
@@ -76,19 +105,7 @@ export async function loadDayRates(
   const from = dayKey(new Date(Date.parse(`${sorted[0]}T00:00:00Z`) - MAX_FALLBACK_DAYS * DAY_MS));
   const to = sorted[sorted.length - 1];
 
-  const read = async () => {
-    const rows = await db
-      .select()
-      .from(fxHistory)
-      .where(and(between(fxHistory.day, from, to)));
-    const m = new Map<string, DayRates>();
-    for (const r of rows) {
-      const rates = m.get(r.day) ?? { USD: 1 };
-      rates[r.quote] = r.rate;
-      m.set(r.day, rates);
-    }
-    return m;
-  };
+  const read = () => readStoredRange(from, to);
   const have = await read();
 
   const today = dayKey(now);

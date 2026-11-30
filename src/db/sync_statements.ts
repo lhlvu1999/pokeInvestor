@@ -52,6 +52,22 @@ export const SCHEMA_STATEMENTS: string[] = [
    )`,
   `CREATE INDEX IF NOT EXISTS deleted_transactions_deleted_at_idx ON deleted_transactions USING btree (deleted_at)`,
 
+  // Automated prices held back for review (moved 1.5x or more from the last one).
+  `CREATE TABLE IF NOT EXISTS price_holds (
+     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+     item_id uuid NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+     source price_source NOT NULL,
+     price_cents bigint NOT NULL,
+     currency varchar(3) NOT NULL,
+     baseline_cents bigint NOT NULL,
+     first_seen_at timestamptz NOT NULL DEFAULT now(),
+     last_seen_at timestamptz NOT NULL DEFAULT now(),
+     status text NOT NULL DEFAULT 'pending',
+     resolved_at timestamptz
+   )`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS price_holds_pending_item_source_uniq ON price_holds USING btree (item_id, source) WHERE status = 'pending'`,
+  `CREATE INDEX IF NOT EXISTS price_holds_status_idx ON price_holds USING btree (status)`,
+
   // Past exchange rates (per 1 USD), for reports about past sales.
   `CREATE TABLE IF NOT EXISTS fx_history (
      day date NOT NULL,

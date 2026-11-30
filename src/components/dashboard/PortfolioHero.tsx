@@ -24,12 +24,22 @@ export function PortfolioHero({
   series,
   lastPricedAt,
   now,
+  realizable = null,
+  realizableNeedsRates = false,
 }: {
   summary: PortfolioSummary;
   currency: string;
   series: PortfolioValuePoint[];
   lastPricedAt: Date | null;
   now: Date;
+  /**
+   * The value after the usual gap between a price and what your sales brought in
+   * (see calc/realizable), when there are enough sales to say. `adjustedShare` is the
+   * part of the market value it could be applied to.
+   */
+  realizable?: { value: number; discount: number; adjustedShare: number } | null;
+  /** No figure yet because past exchange rates are needed first: point to where to load them. */
+  realizableNeedsRates?: boolean;
 }) {
   const hasPrices = summary.pricedItemsHeld > 0;
   const gain = summary.unrealized;
@@ -98,6 +108,37 @@ export function PortfolioHero({
         <p className="mt-3 text-sm text-zinc-500">
           No market prices yet — use <strong>Update prices</strong> to see what
           your holdings are worth.
+        </p>
+      )}
+
+      {hasPrices && !realizable && realizableNeedsRates && (
+        <p className="mt-2 text-xs text-zinc-500">
+          <Link href="/analytics/realizable" className="hover:underline">
+            Realizable value (what your stock would likely bring in) needs a one-time load of past
+            exchange rates →
+          </Link>
+        </p>
+      )}
+
+      {hasPrices && realizable && (
+        <p className="mt-2 text-xs text-zinc-500 leading-relaxed">
+          <Link
+            href="/analytics/realizable"
+            className="hover:underline"
+            title="Prices are mostly asking prices; your past sales usually brought in less. This applies the usual gap. Tap for how it is worked out."
+          >
+            <span className="font-medium text-zinc-700 dark:text-zinc-300 tabular-nums">
+              Realizable ≈ {formatCompactAmount(realizable.value, currency)}
+            </span>{" "}
+            <span className="tabular-nums">
+              ({Math.round(realizable.discount * 100)}% lower
+              {realizable.adjustedShare < 0.95
+                ? `, on ${Math.round(realizable.adjustedShare * 100)}% of the value`
+                : ""}
+              )
+            </span>{" "}
+            if sold like your past sales
+          </Link>
         </p>
       )}
 

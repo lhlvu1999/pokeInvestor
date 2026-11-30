@@ -74,6 +74,13 @@ def test_every_failure_the_app_can_give_is_explained_and_not_ok(status, body, ph
     assert not r.ok and phrase in r.message
 
 
+def test_prices_held_for_review_are_mentioned_only_when_there_are_some():
+    r = pr.run(app_url="http://localhost:3000", token="t" * 40, client=client(200, {**GOOD, "held": 3}))
+    assert r.ok and "3 held for review" in r.message
+    quiet = pr.run(app_url="http://localhost:3000", token="t" * 40, client=client(200, {**GOOD, "held": 0}))
+    assert "held for review" not in quiet.message
+
+
 def test_a_run_that_stopped_early_is_still_ok_and_says_so():
     r = pr.run(app_url="http://localhost:3000", token="t" * 40, client=client(200, {**GOOD, "stopped": "budget"}))
     assert r.ok and "time budget" in r.message

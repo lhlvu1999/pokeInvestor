@@ -92,10 +92,9 @@ export const items = pgTable(
      * product) so no sealed-product analysis is affected. The daily sync keeps
      * this card's price, which is what lets a slab be compared with a raw card.
      */
-    rawCardProductId: bigint("raw_card_product_id", { mode: "number" }).references(
-      () => catalogProducts.productId,
-      { onDelete: "set null" },
-    ),
+    rawCardProductId: bigint("raw_card_product_id", {
+      mode: "number",
+    }).references(() => catalogProducts.productId, { onDelete: "set null" }),
     /** The person said the matched card is wrong; do not match this slab again. */
     rawCardSkipped: boolean("raw_card_skipped").notNull().default(false),
     catalogLinkSkipped: boolean("catalog_link_skipped")
@@ -281,6 +280,49 @@ export const marketPrices = pgTable(
       .notNull(),
   },
   (t) => [index("market_prices_item_fetched_idx").on(t.itemId, t.fetchedAt)],
+);
+
+export type PriceHoldStatus =
+  "pending" | "approved" | "rejected" | "confirmed" | "dismissed";
+
+/**
+ * An automated price that was NOT stored because it moved by 1.5x or more from the
+ * last price from the same source (see `calc/price_guard.ts`). It waits here for you
+ * to approve or reject it, or for the next reading to settle it. It never counts
+ * towards valuation until it is approved or confirmed (then a `market_prices` row is
+ * written). One pending hold per item and source.
+ */
+export const priceHolds = pgTable(
+  "price_holds",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    itemId: uuid("item_id")
+      .notNull()
+      .references(() => items.id, { onDelete: "cascade" }),
+    source: priceSourceEnum("source").notNull(),
+    /** The held price, in minor units of `currency`. */
+    priceCents: bigint("price_cents", { mode: "number" }).notNull(),
+    currency: varchar("currency", { length: 3 }).notNull(),
+    /** The last stored price from this source, which the held one is judged against. */
+    baselineCents: bigint("baseline_cents", { mode: "number" }).notNull(),
+    firstSeenAt: timestamp("first_seen_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    lastSeenAt: timestamp("last_seen_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    status: text("status")
+      .$type<PriceHoldStatus>()
+      .notNull()
+      .default("pending"),
+    resolvedAt: timestamp("resolved_at", { withTimezone: true }),
+  },
+  (t) => [
+    uniqueIndex("price_holds_pending_item_source_uniq")
+      .on(t.itemId, t.source)
+      .where(sql`${t.status} = 'pending'`),
+    index("price_holds_status_idx").on(t.status),
+  ],
 );
 
 /**
@@ -853,6 +895,7 @@ export type Transaction = typeof transactions.$inferSelect;
 export type NewTransaction = typeof transactions.$inferInsert;
 export type MarketPrice = typeof marketPrices.$inferSelect;
 export type NewMarketPrice = typeof marketPrices.$inferInsert;
+export type PriceHold = typeof priceHolds.$inferSelect;
 export type AppSetting = typeof appSettings.$inferSelect;
 export type FxRate = typeof fxRates.$inferSelect;
 export type CatalogSet = typeof catalogSets.$inferSelect;

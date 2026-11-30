@@ -37,6 +37,8 @@ export type AttentionInput = {
   /** Newest market-price snapshot across held items, null if none exist. */
   latestPriceAt: Date | null;
   sell: { count: number; names: string[] };
+  /** Automated prices that moved a lot and are waiting for you to approve or reject them. */
+  priceHolds?: { count: number; names: string[] };
   /** Held items whose market price has reached their sell target. */
   sellTargets?: { count: number; names: string[] };
   /** Held items whose market price has fallen to or below their price floor. */
@@ -71,6 +73,7 @@ export function buildAttentionItems(input: AttentionInput): AttentionItem[] {
     pending,
     unpriced,
     latestPriceAt,
+    priceHolds,
     sell,
     sellTargets,
     floorHits,
@@ -112,6 +115,19 @@ export function buildAttentionItems(input: AttentionInput): AttentionItem[] {
       detail: "Portfolio value and price moves may be out of date",
       href: "/items",
       cta: "Update prices",
+    });
+  }
+
+  // 2a. A price jumped so much that it was not used. Until someone looks, the item
+  //     keeps its old price, which may be the wrong one.
+  if (priceHolds && priceHolds.count > 0) {
+    items.push({
+      key: "price-holds",
+      tone: "warn",
+      title: `${priceHolds.count} ${plural(priceHolds.count, "price", "prices")} held for review`,
+      detail: `${nameList(priceHolds.names, priceHolds.names.length)}: moved a lot since the last price, so not used yet`,
+      href: "/items/held-prices",
+      cta: "Review",
     });
   }
 
