@@ -121,6 +121,13 @@ failed run turns red. Argo CD manages only these definitions: runs and logs stay
 the Argo Workflows UI, and `argo cron suspend|resume` still works (Argo CD ignores
 `spec.suspend`). Another cluster needs its own overlay.
 
+By default Argo CD reads GitHub's `main`. To deploy from the files on your machine
+instead, including uncommitted changes, run `deploy/k8s/local/up.sh use-local`: a small
+read-only Git server in the cluster then holds a snapshot of your working folder.
+Re-publish it after editing with `deploy/k8s/local/up.sh push`, and go back with
+`use-github`. (The server keeps its repo in memory only, so after a restart run
+`use-local` again.)
+
 ## Failure alerts
 
 Every run, scheduled or started from a saved task, ends with an exit handler. When the
