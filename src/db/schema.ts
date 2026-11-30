@@ -791,6 +791,36 @@ export const watchlistItems = pgTable(
     /** Set when the pipeline sent that alert; it fires once per product,
      * because a product only ever gets older. */
     stageAlertedAt: timestamp("stage_alerted_at", { withTimezone: true }),
+
+    /**
+     * Track a card you do not own on SNKRDUNK: its product id and grade (see
+     * `lib/calc/snkrdunk.ts`). The ask lives on the entry itself because there is no
+     * item to hold prices; the target is then in US dollars, the ask's currency, so
+     * it can be compared without any exchange rate.
+     */
+    snkrdunkId: text("snkrdunk_id"),
+    snkrdunkGrade: text("snkrdunk_grade"),
+    /** The card's title on the SNKRDUNK page: the quick way to spot a wrong link. */
+    snkrdunkTitle: text("snkrdunk_title"),
+    /** The lowest ask for that grade at the last good reading (minor units). */
+    askCents: integer("ask_cents"),
+    askCurrency: varchar("ask_currency", { length: 3 }),
+    askAt: timestamp("ask_at", { withTimezone: true }),
+    /** The lowest ask seen since tracking began, and when. */
+    askLowCents: integer("ask_low_cents"),
+    askLowAt: timestamp("ask_low_at", { withTimezone: true }),
+    /**
+     * An ask that jumped a lot from the last one, kept here until a later reading
+     * agrees with it (see `lib/calc/price_guard.ts`). Until then the last good ask
+     * stands, so one bad reading cannot fire a "reached your target" alert.
+     */
+    askHoldCents: integer("ask_hold_cents"),
+    askHoldFirstSeenAt: timestamp("ask_hold_first_seen_at", {
+      withTimezone: true,
+    }),
+    /** When SNKRDUNK was last asked, and why that gave no price (null when it did). */
+    askCheckedAt: timestamp("ask_checked_at", { withTimezone: true }),
+    askMessage: text("ask_message"),
   },
   (t) => [
     index("watchlist_items_item_idx").on(t.itemId),

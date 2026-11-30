@@ -18,6 +18,14 @@ Rules, chosen to be quiet rather than chatty:
   as the target. Anything else is skipped and counted, never guessed at —
   the pipeline has no FX rates, and converting with a stale rate could
   fire a false alert.
+- **Cards you only watch.** An entry tracked on SNKRDUNK (``snkrdunk_id``)
+  has no item, so it carries its own lowest ask, kept by the web app, and its
+  target is in the ask's currency (US dollars). That ask is used instead of
+  any item price — but only while it is recent: an ask the web app has not
+  been able to refresh for ``ASK_MAX_AGE_DAYS`` days says nothing about
+  today, so the entry is left alone (neither alerted nor re-armed) until it
+  is read again. The web app also holds back an ask that jumped a lot until a
+  later reading agrees, so one bad reading never reaches this module.
 
 `hit_at` is deliberately untouched: it retires an entry from the active
 watchlist, which is the user's call (they bought it), not ours.
@@ -47,6 +55,10 @@ log = logging.getLogger(__name__)
 _ZERO_DECIMAL = frozenset({"VND", "JPY", "KRW"})
 _SYMBOLS = {"VND": "₫", "USD": "$", "EUR": "€", "JPY": "¥", "GBP": "£", "KRW": "₩"}
 
+# A watched card's own ask older than this is not used. Mirrors ASK_MAX_AGE_DAYS in
+# the web app's calc/watch_ask.ts.
+ASK_MAX_AGE_DAYS = 3
+
 
 @dataclass(frozen=True)
 class Candidate:
@@ -60,6 +72,8 @@ class Candidate:
     price_currency: str
     alerted: bool
     """True when `target_alerted_at` is already set."""
+    via: str | None = None
+    """Where the price came from, when it is not the linked item (e.g. 'SNKRDUNK ask')."""
 
 
 @dataclass(frozen=True)
@@ -114,7 +128,8 @@ def _line(c: Candidate) -> str:
     else:
         below = (c.target_minor - c.price_minor) / c.target_minor * 100
         gap = f"{below:.1f}% below your target"
-    return f"• *{wb.trim_name(c.name)}* — now {now} ({gap} of {target})"
+    via = f" {c.via}" if c.via else ""
+    return f"• *{wb.trim_name(c.name)}* — now {now}{via} ({gap} of {target})"
 
 
 def build_message(alerts: tuple[Candidate, ...]) -> str:
@@ -126,7 +141,11 @@ def build_message(alerts: tuple[Candidate, ...]) -> str:
 
 
 def fetch_candidates(conn: Connection[Any]) -> list[Candidate]:
-    """Active, linked, targeted entries joined to their newest market price."""
+    """Active, targeted entries joined to a current price.
+
+    Two kinds: entries linked to an item (its newest market price), and entries
+    tracked on SNKRDUNK (their own recent ask; see the module docstring).
+    """
     with conn.cursor() as cur:
         cur.execute(
             """
@@ -137,7 +156,8 @@ def fetch_candidates(conn: Connection[Any]) -> list[Candidate]:
               w.currency,
               p.price_cents AS price,
               p.currency AS price_currency,
-              (w.target_alerted_at IS NOT NULL) AS alerted
+              (w.target_alerted_at IS NOT NULL) AS alerted,
+              NULL::text AS via
             FROM watchlist_items w
             JOIN LATERAL (
               SELECT price_cents, currency
@@ -147,10 +167,31 @@ def fetch_candidates(conn: Connection[Any]) -> list[Candidate]:
               LIMIT 1
             ) p ON true
             WHERE w.hit_at IS NULL
+              AND w.snkrdunk_id IS NULL
               AND w.item_id IS NOT NULL
               AND w.target_buy_price_cents IS NOT NULL
-            ORDER BY w.name
-            """
+
+            UNION ALL
+
+            SELECT
+              w.id::text AS id,
+              w.name,
+              w.target_buy_price_cents AS target,
+              w.currency,
+              w.ask_cents AS price,
+              w.ask_currency AS price_currency,
+              (w.target_alerted_at IS NOT NULL) AS alerted,
+              'SNKRDUNK ask' AS via
+            FROM watchlist_items w
+            WHERE w.hit_at IS NULL
+              AND w.snkrdunk_id IS NOT NULL
+              AND w.target_buy_price_cents IS NOT NULL
+              AND w.ask_cents IS NOT NULL
+              AND w.ask_currency IS NOT NULL
+              AND w.ask_at >= now() - make_interval(days => %s)
+            ORDER BY name
+            """,
+            (ASK_MAX_AGE_DAYS,),
         )
         rows = cur.fetchall()
     return [
@@ -162,6 +203,7 @@ def fetch_candidates(conn: Connection[Any]) -> list[Candidate]:
             price_minor=int(r["price"]),
             price_currency=r["price_currency"],
             alerted=bool(r["alerted"]),
+            via=r["via"],
         )
         for r in rows
     ]

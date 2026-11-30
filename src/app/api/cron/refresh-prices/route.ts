@@ -49,7 +49,7 @@ export async function POST(req: NextRequest) {
   const result = await runScheduledRefresh();
   if (!result.ok) return no(result.status, result.error);
   return NextResponse.json(
-    { ok: runSucceeded(result.summary), ...result.summary },
+    { ok: runSucceeded(result.summary), ...result.summary, watch: result.watch },
     { status: runSucceeded(result.summary) ? 200 : 502, headers: { "Cache-Control": "no-store" } },
   );
 }

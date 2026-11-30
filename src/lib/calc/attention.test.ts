@@ -173,6 +173,32 @@ describe("buildAttentionItems — signals", () => {
   });
 });
 
+describe("buildAttentionItems — watched cards at their buy target", () => {
+  it("shows one good-news row linking to the watchlist", () => {
+    const out = buildAttentionItems(
+      base({ watchTargets: { count: 2, names: ["Charizard ex", "Umbreon VMAX"] } }),
+    );
+    expect(out).toHaveLength(1);
+    expect(out[0]).toMatchObject({
+      key: "watch-targets",
+      tone: "good",
+      title: "2 watched cards are at your buy target",
+      detail: "Charizard ex, Umbreon VMAX",
+      href: "/watchlist",
+    });
+  });
+
+  it("uses the singular for one card, and shows nothing for none", () => {
+    expect(
+      buildAttentionItems(base({ watchTargets: { count: 1, names: ["X"] } }))[0]
+        .title,
+    ).toBe("1 watched card is at your buy target");
+    expect(
+      buildAttentionItems(base({ watchTargets: { count: 0, names: [] } })),
+    ).toEqual([]);
+  });
+});
+
 describe("buildAttentionItems — ordering", () => {
   it("orders: on the way, stale, unpriced, sell, watchlist", () => {
     const out = buildAttentionItems(

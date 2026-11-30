@@ -16,7 +16,15 @@ import { z } from "zod";
 import { db, pgClient } from "@/db/client";
 import { items, watchlistItems, type WatchlistItem } from "@/db/schema";
 import { isSupportedCurrency, parseAmountLoose } from "@/lib/currency";
+import {
+  DEFAULT_SNKRDUNK_GRADE,
+  isSnkrdunkGrade,
+  parseProductRef,
+} from "@/lib/calc/snkrdunk";
+import { ASK_CURRENCY, ASK_MAX_AGE_DAYS } from "@/lib/calc/watch_ask";
 import type { ActionResult } from "./items";
+import { writeCheckedPrice } from "./price_write";
+import { findTrackedDuplicate, refreshWatchAsks } from "./watch_asks";
 
 const SIGNAL_WINDOW_DAYS = 30;
 
@@ -29,6 +37,13 @@ const addSchema = z.object({
   note: z.string().trim().max(1000).optional().or(z.literal("")),
   /** Tell me when it reaches the age earlier launches typically bottomed. */
   stageAlert: z.boolean().optional(),
+  /**
+   * Track a card you do not own on SNKRDUNK: its page address (or number) and grade.
+   * The target is then in US dollars, whatever `currency` says.
+   */
+  snkrdunk: z
+    .object({ ref: z.string().trim(), grade: z.string().trim() })
+    .optional(),
 });
 
 export type AddWatchlistInput = z.input<typeof addSchema>;
@@ -58,7 +73,32 @@ export async function addWatchlistItem(
   if (!parsed.success) {
     return { ok: false, error: parsed.error.issues[0]?.message ?? "Invalid" };
   }
-  const currency = parsed.data.currency.toUpperCase();
+  const tracked = parsed.data.snkrdunk;
+  let snkrdunkId: string | null = null;
+  let snkrdunkGrade: string | null = null;
+  if (tracked) {
+    snkrdunkId = parseProductRef(tracked.ref);
+    if (!snkrdunkId) {
+      return {
+        ok: false,
+        error:
+          "Paste the SNKRDUNK card page address (…/trading-cards/12345) or just its number.",
+      };
+    }
+    snkrdunkGrade = tracked.grade === "" ? DEFAULT_SNKRDUNK_GRADE : tracked.grade;
+    if (!isSnkrdunkGrade(snkrdunkGrade)) {
+      return { ok: false, error: "Unknown grade." };
+    }
+    const dup = await findTrackedDuplicate(snkrdunkId, snkrdunkGrade, null);
+    if (dup) {
+      return { ok: false, error: `Already watching this card and grade: "${dup}".` };
+    }
+  }
+
+  // SNKRDUNK prices are in US dollars, so a tracked entry's target is too.
+  const currency = tracked
+    ? ASK_CURRENCY
+    : parsed.data.currency.toUpperCase();
   if (!isSupportedCurrency(currency)) {
     return { ok: false, error: `Unsupported currency: ${currency}` };
   }
@@ -87,12 +127,27 @@ export async function addWatchlistItem(
       currency,
       note: nullable(parsed.data.note),
       stageAlert: parsed.data.stageAlert === true,
+      snkrdunkId,
+      snkrdunkGrade,
     })
     .returning();
 
+  // Read the first ask now, so the entry shows its price (or why there is none).
+  // A failed read is kept on the entry; it never fails the add.
+  let entry = created;
+  if (snkrdunkId) {
+    await refreshWatchAsks({ ids: [created.id], force: true });
+    const [fresh] = await db
+      .select()
+      .from(watchlistItems)
+      .where(eq(watchlistItems.id, created.id))
+      .limit(1);
+    if (fresh) entry = fresh;
+  }
+
   revalidatePath("/watchlist");
   revalidatePath("/");
-  return { ok: true, data: created };
+  return { ok: true, data: entry };
 }
 
 export async function removeWatchlistItem(
@@ -126,24 +181,72 @@ export async function restoreWatchlistItem(
   return { ok: true, data: entry };
 }
 
-/** Mark a watchlist entry as fulfilled without deleting it. Preserves
- * the history so the user can look back at "what did I actually buy off
- * my watchlist last quarter". */
+/**
+ * Mark a watchlist entry as fulfilled without deleting it. Preserves the history so
+ * the user can look back at "what did I actually buy off my watchlist last quarter".
+ *
+ * Returns the item the purchase should be logged on, when there is one. A card
+ * tracked on SNKRDUNK has no item yet, so one is made for it now, carrying the
+ * SNKRDUNK link and the last ask, so it is priced from the day you own it. An entry
+ * already linked to an item gets the SNKRDUNK link too, unless that item has its own.
+ */
 export async function markWatchlistHit(
   id: string,
-): Promise<ActionResult<null>> {
+): Promise<ActionResult<{ itemId: string | null }>> {
   const [existing] = await db
     .select()
     .from(watchlistItems)
     .where(eq(watchlistItems.id, id))
     .limit(1);
   if (!existing) return { ok: false, error: "Not found" };
+
+  let itemId = existing.itemId;
+  if (existing.snkrdunkId) {
+    if (itemId) {
+      await db
+        .update(items)
+        .set({
+          snkrdunkId: existing.snkrdunkId,
+          snkrdunkGrade: existing.snkrdunkGrade,
+        })
+        .where(and(eq(items.id, itemId), isNull(items.snkrdunkId)));
+    } else {
+      const [created] = await db
+        .insert(items)
+        .values({
+          name: existing.name,
+          note: existing.note,
+          snkrdunkId: existing.snkrdunkId,
+          snkrdunkGrade: existing.snkrdunkGrade,
+        })
+        .returning({ id: items.id });
+      itemId = created.id;
+      // The last ask, if it is recent, so the new item has a price straight away.
+      if (
+        existing.askCents != null &&
+        existing.askCurrency != null &&
+        existing.askAt != null &&
+        Date.now() - existing.askAt.getTime() <= ASK_MAX_AGE_DAYS * 86_400_000
+      ) {
+        await writeCheckedPrice({
+          itemId,
+          priceCents: existing.askCents,
+          currency: existing.askCurrency,
+          source: "snkrdunk",
+          fetchedAt: existing.askAt,
+        });
+      }
+      revalidatePath("/items");
+      revalidatePath("/");
+    }
+  }
+
   await db
     .update(watchlistItems)
-    .set({ hitAt: new Date() })
+    .set({ hitAt: new Date(), ...(itemId !== existing.itemId ? { itemId } : {}) })
     .where(eq(watchlistItems.id, id));
   revalidatePath("/watchlist");
-  return { ok: true, data: null };
+  return { ok: true, data: { itemId } };
 }
 
 /**
@@ -169,6 +272,18 @@ export async function listWatchlist(): Promise<WatchlistRow[]> {
       target_alerted_at: Date | null;
       stage_alert: boolean;
       stage_alerted_at: Date | null;
+      snkrdunk_id: string | null;
+      snkrdunk_grade: string | null;
+      snkrdunk_title: string | null;
+      ask_cents: number | null;
+      ask_currency: string | null;
+      ask_at: Date | null;
+      ask_low_cents: number | null;
+      ask_low_at: Date | null;
+      ask_hold_cents: number | null;
+      ask_hold_first_seen_at: Date | null;
+      ask_checked_at: Date | null;
+      ask_message: string | null;
       linked_item_name: string | null;
       bullish: string;
       bearish: string;
@@ -204,6 +319,9 @@ export async function listWatchlist(): Promise<WatchlistRow[]> {
       w.id, w.name, w.item_id::text AS item_id,
       w.target_buy_price_cents, w.currency, w.note, w.added_at, w.hit_at,
       w.target_alerted_at, w.stage_alert, w.stage_alerted_at,
+      w.snkrdunk_id, w.snkrdunk_grade, w.snkrdunk_title,
+      w.ask_cents, w.ask_currency, w.ask_at, w.ask_low_cents, w.ask_low_at,
+      w.ask_hold_cents, w.ask_hold_first_seen_at, w.ask_checked_at, w.ask_message,
       it.name AS linked_item_name,
       COALESCE(a.bullish, 0)::text AS bullish,
       COALESCE(a.bearish, 0)::text AS bearish,
@@ -233,6 +351,20 @@ export async function listWatchlist(): Promise<WatchlistRow[]> {
         : null,
       stageAlert: r.stage_alert,
       stageAlertedAt: r.stage_alerted_at ? new Date(r.stage_alerted_at) : null,
+      snkrdunkId: r.snkrdunk_id,
+      snkrdunkGrade: r.snkrdunk_grade,
+      snkrdunkTitle: r.snkrdunk_title,
+      askCents: r.ask_cents,
+      askCurrency: r.ask_currency,
+      askAt: r.ask_at ? new Date(r.ask_at) : null,
+      askLowCents: r.ask_low_cents,
+      askLowAt: r.ask_low_at ? new Date(r.ask_low_at) : null,
+      askHoldCents: r.ask_hold_cents,
+      askHoldFirstSeenAt: r.ask_hold_first_seen_at
+        ? new Date(r.ask_hold_first_seen_at)
+        : null,
+      askCheckedAt: r.ask_checked_at ? new Date(r.ask_checked_at) : null,
+      askMessage: r.ask_message,
     },
     linkedItemName: r.linked_item_name,
     bullish: Number(r.bullish),

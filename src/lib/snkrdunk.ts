@@ -22,7 +22,7 @@ import {
 
 const ORIGIN = "https://snkrdunk.com";
 const USER_AGENT =
-  "poke-investor/0.1 (personal portfolio tracker; one page per owned card; low volume)";
+  "poke-investor/0.1 (personal portfolio tracker; one page per owned or watched card; low volume)";
 const SEARCH_PATH = "/en/v2/search";
 const MIN_GAP_MS = 1500;
 const RETRY_AFTER_MS = 2500;
