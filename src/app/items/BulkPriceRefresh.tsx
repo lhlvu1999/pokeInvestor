@@ -36,10 +36,13 @@ export function BulkPriceRefresh({
   targets,
   onCooldown = [],
   tcg = [],
+  snkrdunk = [],
 }: {
   targets: PriceRefreshTarget[];
   /** Held items the catalogue can price: TCGplayer's market price, no eBay call. */
   tcg?: PriceRefreshTarget[];
+  /** Held items linked to a SNKRDUNK page: its asking price, one page each. */
+  snkrdunk?: PriceRefreshTarget[];
   /** Held items skipped because they were priced within the last hour.
    * Only sent to the server when the user ticks the override. */
   onCooldown?: PriceRefreshTarget[];
@@ -58,7 +61,7 @@ export function BulkPriceRefresh({
   // run covers everything held.
   const ebayQueue = ignoreCooldown ? [...targets, ...onCooldown] : targets;
   // TCGplayer-priced items go first: they are free and quick.
-  const queue = [...tcg, ...ebayQueue];
+  const queue = [...tcg, ...snkrdunk, ...ebayQueue];
   const total = queue.length;
 
   async function run() {
@@ -143,6 +146,14 @@ export function BulkPriceRefresh({
               <strong>{tcg.length}</strong> linked to the catalogue use{" "}
               <strong>TCGplayer&apos;s market price</strong> (what the product
               recently sold for), no eBay call.{" "}
+            </>
+          )}
+          {snkrdunk.length > 0 && (
+            <>
+              <strong>{snkrdunk.length}</strong> linked to SNKRDUNK use its{" "}
+              <strong>lowest asking price</strong> for their grade (one page
+              each, a few seconds apart); if SNKRDUNK has none, TCGplayer or
+              eBay is used instead.{" "}
             </>
           )}
           {ebayQueue.length} other{ebayQueue.length === 1 ? "" : "s"} use eBay,
@@ -265,7 +276,7 @@ export function BulkPriceRefresh({
                       ? formatAmount(r.priceCents, r.currency)
                       : "-"}
                     <span className="text-[10px] text-zinc-500 ml-1.5">
-                      {r.source === "tcgplayer" ? "TCGplayer" : r.confidence}
+                      {r.source === "tcgplayer" ? "TCGplayer" : r.source === "snkrdunk" ? "SNKRDUNK" : r.confidence}
                     </span>
                   </span>
                 </div>

@@ -31,6 +31,9 @@ export default async function ItemsPage() {
           <ButtonLink href="/catalog/links" variant="secondary">
             Link to catalogue
           </ButtonLink>
+          <ButtonLink href="/items/snkrdunk" variant="secondary">
+            Link slabs to SNKRDUNK
+          </ButtonLink>
           <ButtonLink href="/stock-count" variant="secondary">
             Count stock
           </ButtonLink>
@@ -38,6 +41,7 @@ export default async function ItemsPage() {
             targets={refreshTargets.eligible}
             onCooldown={refreshTargets.onCooldown}
             tcg={refreshTargets.tcg}
+            snkrdunk={refreshTargets.snkrdunk}
           />
         </div>
       </div>

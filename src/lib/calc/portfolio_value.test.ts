@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   computePortfolioSnapshots,
+  chartSnapshotDates,
   weeklySnapshotDates,
 } from "./portfolio_value";
 
@@ -178,5 +179,65 @@ describe("weeklySnapshotDates", () => {
     expect(last.getTime()).toBeGreaterThanOrEqual(
       Date.now() - 24 * 60 * 60 * 1000,
     );
+  });
+});
+
+describe("chartSnapshotDates", () => {
+  const now = new Date("2026-11-29T16:30:00Z");
+  const longAgo = new Date("2025-09-23T08:00:00Z");
+  const ms = (d: Date) => d.getTime();
+
+  it("is empty with no activity", () => {
+    expect(chartSnapshotDates(now, null)).toEqual([]);
+  });
+
+  it("is oldest first, strictly increasing and ends exactly at now", () => {
+    const dates = chartSnapshotDates(now, longAgo);
+    for (let i = 1; i < dates.length; i++) expect(ms(dates[i])).toBeGreaterThan(ms(dates[i - 1]));
+    expect(ms(dates[dates.length - 1])).toBe(ms(now));
+  });
+
+  it("is hourly for the last 48 hours", () => {
+    const dates = chartSnapshotDates(now, longAgo).filter((d) => ms(d) > ms(now) - 47 * 3_600_000);
+    // 16:00 .. back to now-47h, hourly, plus the final point at now (16:30)
+    const gaps = dates.slice(1, -1).map((d, i) => ms(d) - ms(dates[i]));
+    expect(gaps.every((g) => g === 3_600_000)).toBe(true);
+  });
+
+  it("has enough points for every range button", () => {
+    const dates = chartSnapshotDates(now, longAgo);
+    const within = (days: number) => dates.filter((d) => ms(d) >= ms(now) - days * 86_400_000).length;
+    expect(within(1)).toBeGreaterThanOrEqual(24);
+    expect(within(7)).toBeGreaterThanOrEqual(40);
+    expect(within(30)).toBeGreaterThanOrEqual(30);
+    expect(within(90)).toBeGreaterThanOrEqual(90);
+  });
+
+  it("keeps each tier to its own window (no stray end-of-day points among the hourly ones)", () => {
+    const dates = chartSnapshotDates(now, longAgo);
+    const recent = dates.filter((d) => ms(d) > ms(now) - 47 * 3_600_000).slice(0, -1);
+    expect(recent.every((d) => d.getUTCMinutes() === 0 && d.getUTCSeconds() === 0)).toBe(true);
+    const sixHourly = dates.filter((d) => ms(d) < ms(now) - 49 * 3_600_000 && ms(d) > ms(now) - 7 * 86_400_000);
+    expect(sixHourly.every((d) => d.getUTCHours() % 6 === 0 && d.getUTCMinutes() === 0)).toBe(true);
+  });
+
+  it("goes weekly beyond 180 days and not past the first activity", () => {
+    const dates = chartSnapshotDates(now, longAgo);
+    // (the very first point sits at the first activity, whatever day that is)
+    const old = dates.slice(1).filter((d) => ms(d) < ms(now) - 181 * 86_400_000);
+    expect(old.length).toBeGreaterThan(20);
+    expect(old.every((d) => d.getUTCDay() === 0)).toBe(true);
+    expect(ms(dates[0])).toBeGreaterThanOrEqual(ms(longAgo));
+  });
+
+  it("starts at the first activity when it is recent", () => {
+    const recent = new Date("2026-11-28T10:15:00Z");
+    const dates = chartSnapshotDates(now, recent);
+    expect(ms(dates[0])).toBeGreaterThanOrEqual(ms(recent));
+    expect(dates.every((d) => ms(d) >= ms(recent) && ms(d) <= ms(now))).toBe(true);
+  });
+
+  it("is a single point when activity starts at now", () => {
+    expect(chartSnapshotDates(now, now)).toHaveLength(1);
   });
 });

@@ -9,6 +9,7 @@ import { computeCashflowLines } from "@/lib/calc/cashflow_lines";
 import type { WindowLine } from "@/lib/calc/cashflow_window";
 import {
   computePortfolioSnapshots,
+  chartSnapshotDates,
   weeklySnapshotDates,
 } from "@/lib/calc/portfolio_value";
 import { convertMinor, type CurrencyCode } from "@/lib/currency";
@@ -315,23 +316,32 @@ export type PortfolioValuePoint = {
 };
 
 /**
- * Weekly portfolio value snapshots (cost basis + market value) over the
- * last `weeksBack` weeks, all in `displayCurrency`. Market value is `null`
+ * Portfolio value snapshots (cost basis + market value), all in
+ * `displayCurrency`: weekly over the last `weeksBack` weeks, or with `fine` a
+ * finer series from the first transaction (see `chartSnapshotDates`). Market value is `null`
  * until at least one held item has a `market_prices` row on/before the
  * snapshot — so the chart can hide the line for pre-tracking history.
  */
 export async function getPortfolioValueSeries(
   displayCurrency: CurrencyCode,
-  opts: { weeksBack?: number } = {},
+  opts: { weeksBack?: number; fine?: boolean } = {},
 ): Promise<PortfolioValuePoint[]> {
   const weeksBack = opts.weeksBack ?? 26;
-  const snapshotDates = weeklySnapshotDates(weeksBack);
 
   const [allTxs, allPrices] = await Promise.all([
     db.select().from(transactions),
     db.select().from(marketPrices),
   ]);
   if (allTxs.length === 0) return [];
+
+  // `fine`: hourly near now, then 6-hourly, daily and weekly further back, from the
+  // first transaction (what the dashboard chart's 1D..MAX buttons need).
+  const snapshotDates = opts.fine
+    ? chartSnapshotDates(
+        new Date(),
+        new Date(Math.min(...allTxs.map((t) => t.occurredAt.getTime()))),
+      )
+    : weeklySnapshotDates(weeksBack);
 
   const txsByItem = new Map<string, typeof allTxs>();
   const itemCurrencyById = new Map<string, string>();

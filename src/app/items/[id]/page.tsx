@@ -18,6 +18,8 @@ import { displayExitReason, EXIT_REASON_LABELS } from "@/lib/calc/exit_reason";
 import { MergeItemButton } from "./MergeItemButton";
 import { RefreshPriceButton } from "./RefreshPriceButton";
 import { EbayPricePanel } from "./EbayPricePanel";
+import { SnkrdunkPanel } from "./SnkrdunkPanel";
+import { getLastSnkrdunkAsk } from "@/lib/server/snkrdunk_links";
 import { PriceHistoryChart } from "@/components/PriceHistoryChart";
 import { getItemPriceHistory } from "@/lib/server/price_analytics";
 import { RenameItemForm } from "./RenameItemForm";
@@ -66,6 +68,9 @@ export default async function ItemDetailPage({
   const detail = await getItemDetail(id);
   if (!detail) notFound();
   const { item, valuation, latestPrice, transactions: txs } = detail;
+  const lastSnkrdunkAsk = item.snkrdunkId
+    ? await getLastSnkrdunkAsk(item.id)
+    : null;
   const itemCurrency =
     valuation.currency || latestPrice?.currency || DEFAULT_TRANSACTION_CURRENCY;
 
@@ -597,6 +602,27 @@ export default async function ItemDetailPage({
                 </div>
               )}
               <div className="pt-3 border-t border-zinc-200 dark:border-zinc-800">
+                <SnkrdunkPanel
+                  itemId={item.id}
+                  initialId={item.snkrdunkId}
+                  initialGrade={item.snkrdunkGrade}
+                  sale={
+                    item.snkrdunkSoldCents != null &&
+                    item.snkrdunkSoldCurrency &&
+                    item.snkrdunkSoldOn
+                      ? {
+                          cents: item.snkrdunkSoldCents,
+                          currency: item.snkrdunkSoldCurrency,
+                          soldOn: item.snkrdunkSoldOn,
+                          basis:
+                            item.snkrdunkPriceBasis === "sold" ? "sold" : "ask",
+                        }
+                      : null
+                  }
+                  lastAsk={lastSnkrdunkAsk}
+                />
+              </div>
+              <div className="pt-3 border-t border-zinc-200 dark:border-zinc-800">
                 <EbayPricePanel itemId={item.id} initialQuery={item.ebayQuery} />
               </div>
             </div>
@@ -675,6 +701,8 @@ function priceSourceLabel(source: string): string {
   if (source === "tcgplayer") return "TCGplayer";
   if (source === "ebay") return "eBay asking";
   if (source === "pricecharting") return "PriceCharting";
+  if (source === "snkrdunk") return "SNKRDUNK";
+  if (source === "snkrdunk_sold") return "SNKRDUNK last sale";
   return "Set by you";
 }
 

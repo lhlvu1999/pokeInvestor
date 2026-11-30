@@ -27,6 +27,8 @@ export const priceSourceEnum = pgEnum("price_source", [
   "tcgplayer",
   "ebay",
   "pricecharting",
+  "snkrdunk",
+  "snkrdunk_sold",
 ]);
 
 /**
@@ -57,6 +59,24 @@ export const items = pgTable(
      * e.g. `Zekrom ex 210/193 PSA 10 -RGS -CGC -BGS`.
      */
     ebayQuery: text("ebay_query"),
+    /**
+     * SNKRDUNK trading-card product id (the number in
+     * snkrdunk.com/en/trading-cards/<id>) and the grade to price, e.g. "psa_10".
+     * When set, the item is priced from that page's lowest ask; TCGplayer or eBay
+     * are used only when SNKRDUNK has no price. See `lib/calc/snkrdunk.ts`.
+     */
+    snkrdunkId: text("snkrdunk_id"),
+    snkrdunkGrade: text("snkrdunk_grade"),
+    /**
+     * The last sale price of this slab on SNKRDUNK, typed in from its (login-only)
+     * Trading History, with its currency and the sale date. `snkrdunkPriceBasis`
+     * says which number values the slab: "ask" (the lowest ask, the default) or
+     * "sold". Null sold fields = none entered.
+     */
+    snkrdunkSoldCents: bigint("snkrdunk_sold_cents", { mode: "number" }),
+    snkrdunkSoldCurrency: varchar("snkrdunk_sold_currency", { length: 3 }),
+    snkrdunkSoldOn: date("snkrdunk_sold_on", { mode: "string" }),
+    snkrdunkPriceBasis: text("snkrdunk_price_basis"),
     /**
      * The catalogue product this item is (TCGplayer product id), set from the
      * Catalogue → Link items screen. Null = not linked yet. Only sealed

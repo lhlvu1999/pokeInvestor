@@ -192,3 +192,57 @@ export function weeklySnapshotDates(weeksBack: number): Date[] {
   }
   return dates;
 }
+
+const HOUR_MS = 3_600_000;
+const DAY_MS = 24 * HOUR_MS;
+
+/**
+ * Snapshot dates for the dashboard chart, oldest first. Fine near now and coarser
+ * further back, so every range button (1D to MAX) has enough points:
+ *
+ *   last 48 hours   every hour
+ *   2 to 7 days     every 6 hours (00, 06, 12, 18 UTC)
+ *   7 to 180 days   daily, at the end of the UTC day (23:59:59)
+ *   older           weekly, at the end of Sunday UTC
+ *
+ * The last date is `now` itself, so the chart ends at the value you see elsewhere.
+ * Nothing before `firstActivity` (the first transaction) is returned; with no
+ * activity there is nothing to chart.
+ */
+export function chartSnapshotDates(now: Date, firstActivity: Date | null): Date[] {
+  if (!firstActivity) return [];
+  const end = now.getTime();
+  const first = firstActivity.getTime();
+  const out = new Set<number>();
+  const add = (t: number) => {
+    if (t >= first && t <= end) out.add(t);
+  };
+
+  const hour = Math.floor(end / HOUR_MS) * HOUR_MS;
+  for (let k = 0; k <= 48; k++) add(hour - k * HOUR_MS);
+
+  // Each tier fills only its own window, so the fine tiers aren't littered with
+  // coarser points.
+  const sixHour = Math.floor((end - 48 * HOUR_MS) / (6 * HOUR_MS)) * 6 * HOUR_MS;
+  for (let t = sixHour; t >= end - 7 * DAY_MS; t -= 6 * HOUR_MS) add(t);
+
+  const dayEnd = Math.floor((end - 7 * DAY_MS) / DAY_MS) * DAY_MS - 1000; // 23:59:59 UTC
+  for (let t = dayEnd; t >= end - 180 * DAY_MS; t -= DAY_MS) add(t);
+
+  // Weekly beyond 180 days, back to the first activity (capped at three years).
+  const oldest = Math.max(first, end - 3 * 365 * DAY_MS);
+  const probe = new Date(end - 180 * DAY_MS - DAY_MS);
+  const toSunday = (7 - probe.getUTCDay()) % 7;
+  let sunday = Date.UTC(probe.getUTCFullYear(), probe.getUTCMonth(), probe.getUTCDate() - 7 + toSunday, 23, 59, 59);
+  for (; sunday >= oldest; sunday -= 7 * DAY_MS) add(sunday);
+
+  // Always end exactly at `now` (it replaces a snapshot taken within the same minute).
+  add(end);
+  const sorted = [...out].sort((a, b) => a - b);
+  if (sorted.length >= 2 && end - sorted[sorted.length - 2] < 60_000) sorted.splice(sorted.length - 2, 1);
+  // Make sure the first point is at the first activity when nothing earlier exists.
+  if (sorted.length === 0 || sorted[0] > first) {
+    if (first <= end) sorted.unshift(first);
+  }
+  return sorted.map((t) => new Date(t));
+}

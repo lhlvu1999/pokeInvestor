@@ -18,6 +18,15 @@ import {
 } from "@/lib/currency";
 import { fetchProduct, pickBestPriceCents } from "@/lib/pricecharting";
 import { fetchEbayEstimate } from "@/lib/ebay";
+import { fetchQuote, SnkrdunkError } from "@/lib/snkrdunk";
+import {
+  DEFAULT_SNKRDUNK_GRADE,
+  isSnkrdunkBasis,
+  isSnkrdunkGrade,
+  parseProductRef,
+  parseSoldOn,
+  type SnkrdunkGradeKey,
+} from "@/lib/calc/snkrdunk";
 import {
   looksGraded,
   type EstimateConfidence,
@@ -31,6 +40,8 @@ const priceInputSchema = z.object({
   itemId: z.string().uuid(),
   price: z.string().min(1),
   currency: z.string().length(3),
+  /** Where the figure came from. Both are typed in by the person. */
+  source: z.enum(["manual", "snkrdunk"]).default("manual"),
 });
 
 export type SetManualPriceInput = z.input<typeof priceInputSchema>;
@@ -79,7 +90,7 @@ export async function setManualPrice(
       itemId: parsed.data.itemId,
       priceCents,
       currency,
-      source: "manual",
+      source: parsed.data.source,
     })
     .returning();
 
@@ -353,6 +364,221 @@ export async function setEbayQuery(
 }
 
 /* ------------------------------------------------------------------ */
+/* SNKRDUNK                                                            */
+/* ------------------------------------------------------------------ */
+
+export type SnkrdunkRefreshResult = {
+  priceCents: number;
+  currency: CurrencyCode;
+  /** The ask as SNKRDUNK shows it (US cents) before FX conversion. */
+  rawMinor: number;
+  grade: SnkrdunkGradeKey;
+  /** The card's title on the SNKRDUNK page: the quick way to spot a wrong link. */
+  title: string | null;
+  /**
+   * False when the ask was read but not stored, because the slab is valued at the
+   * last sale you entered (see `setSnkrdunkSale`).
+   */
+  saved: boolean;
+};
+
+/**
+ * An amount in the item's tracking currency (its first transaction's, else the
+ * amount's own), converted at today's rate.
+ */
+async function toTrackingCurrency(
+  itemId: string,
+  minor: number,
+  from: CurrencyCode,
+): Promise<{ ok: true; currency: CurrencyCode; minor: number } | { ok: false; error: string }> {
+  const [tx] = await db
+    .select({ currency: transactions.currency })
+    .from(transactions)
+    .where(eq(transactions.itemId, itemId))
+    .limit(1);
+  const target = (tx?.currency ?? from) as CurrencyCode;
+  if (target === from) return { ok: true, currency: target, minor };
+  try {
+    const { rate } = await getRate(from, target);
+    return { ok: true, currency: target, minor: convertMinor(minor, from, target, rate) };
+  } catch (err) {
+    return {
+      ok: false,
+      error: "FX conversion failed: " + (err instanceof Error ? err.message : String(err)),
+    };
+  }
+}
+
+/**
+ * Point an item at a SNKRDUNK product and grade. `input` is the pasted page
+ * address or the bare id; empty clears the link (the item goes back to
+ * TCGplayer / eBay pricing).
+ */
+export async function setSnkrdunkLink(
+  itemId: string,
+  input: string,
+  grade: string,
+): Promise<ActionResult<null>> {
+  const text = input.trim();
+  if (text === "") {
+    await db.update(items).set({ snkrdunkId: null, snkrdunkGrade: null }).where(eq(items.id, itemId));
+  } else {
+    const id = parseProductRef(text);
+    if (!id) {
+      return {
+        ok: false,
+        error: "Paste the SNKRDUNK card page address (…/trading-cards/12345) or just its number.",
+      };
+    }
+    const g = grade === "" ? DEFAULT_SNKRDUNK_GRADE : grade;
+    if (!isSnkrdunkGrade(g)) return { ok: false, error: "Unknown grade." };
+    await db.update(items).set({ snkrdunkId: id, snkrdunkGrade: g }).where(eq(items.id, itemId));
+  }
+  revalidatePath(`/items/${itemId}`);
+  revalidatePath("/items");
+  return { ok: true, data: null };
+}
+
+/**
+ * Price an item from its SNKRDUNK page: the lowest ask for the chosen grade,
+ * converted to the item's tracking currency. Nothing is written when there is no
+ * ask (grade out of stock) or the page can't be read, so a gap never turns into a
+ * wrong price.
+ */
+export async function refreshPriceFromSnkrdunk(
+  itemId: string,
+): Promise<ActionResult<SnkrdunkRefreshResult>> {
+  const [item] = await db.select().from(items).where(eq(items.id, itemId)).limit(1);
+  if (!item) return { ok: false, error: "Item not found" };
+  if (!item.snkrdunkId) return { ok: false, error: "No SNKRDUNK link set for this item." };
+  const grade = isSnkrdunkGrade(item.snkrdunkGrade ?? "")
+    ? (item.snkrdunkGrade as SnkrdunkGradeKey)
+    : DEFAULT_SNKRDUNK_GRADE;
+
+  let quote;
+  try {
+    quote = await fetchQuote(item.snkrdunkId, grade);
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof SnkrdunkError ? err.message : "SNKRDUNK fetch failed",
+    };
+  }
+  if (!quote.ok) return { ok: false, error: quote.message };
+
+  const converted = await toTrackingCurrency(itemId, quote.minor, quote.currency);
+  if (!converted.ok) return { ok: false, error: converted.error };
+  const targetCurrency = converted.currency;
+  const priceInTarget = converted.minor;
+
+  // A slab valued at your last sale keeps that price: the ask is shown, not stored.
+  const valuedAtSale = item.snkrdunkPriceBasis === "sold" && item.snkrdunkSoldCents != null;
+  if (!valuedAtSale) {
+    await db.insert(marketPrices).values({
+      itemId,
+      priceCents: priceInTarget,
+      currency: targetCurrency,
+      source: "snkrdunk",
+    });
+  }
+
+  revalidatePath("/");
+  revalidatePath("/items");
+  revalidatePath(`/items/${itemId}`);
+  return {
+    ok: true,
+    data: {
+      priceCents: priceInTarget,
+      currency: targetCurrency,
+      rawMinor: quote.minor,
+      grade,
+      title: quote.title,
+      saved: !valuedAtSale,
+    },
+  };
+}
+
+/**
+ * Record the last sale price you saw in SNKRDUNK's Trading History (it is shown to
+ * logged-in users only, so it is typed in) and choose which number values the slab:
+ *  - "ask":  the lowest ask from the page (the default). The sale is kept for
+ *            reference. Switching back from "sold" re-reads the ask right away.
+ *  - "sold": the slab is valued at the sale price. A price row is written now, and
+ *            the ask refresh stops overwriting it until you switch back.
+ * An empty price clears the sale and goes back to "ask".
+ */
+export async function setSnkrdunkSale(
+  itemId: string,
+  input: { price: string; currency: string; soldOn: string; basis: string },
+): Promise<ActionResult<{ priced: boolean; note?: string }>> {
+  const [item] = await db.select().from(items).where(eq(items.id, itemId)).limit(1);
+  if (!item) return { ok: false, error: "Item not found" };
+  if (!item.snkrdunkId) return { ok: false, error: "Link the SNKRDUNK card first." };
+  const wasSold = item.snkrdunkPriceBasis === "sold";
+  const clearing = input.price.trim() === "";
+  const basis = clearing ? "ask" : input.basis;
+  if (!isSnkrdunkBasis(basis)) return { ok: false, error: "Unknown valuation basis." };
+
+  let soldMinor: number | null = null;
+  let currency: CurrencyCode | null = null;
+  let soldOn: string | null = null;
+  if (!clearing) {
+    const code = input.currency.toUpperCase();
+    if (!isSupportedCurrency(code)) return { ok: false, error: `Unsupported currency: ${code}` };
+    currency = code;
+    try {
+      soldMinor = parseAmountLoose(input.price, code);
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : "Invalid price" };
+    }
+    if (soldMinor <= 0) return { ok: false, error: "The sale price must be more than zero." };
+    const date = parseSoldOn(input.soldOn, new Date());
+    if (!date.ok) return { ok: false, error: date.error };
+    soldOn = date.iso;
+  }
+
+  await db
+    .update(items)
+    .set({
+      snkrdunkSoldCents: soldMinor,
+      snkrdunkSoldCurrency: currency,
+      snkrdunkSoldOn: soldOn,
+      snkrdunkPriceBasis: clearing ? null : basis,
+    })
+    .where(eq(items.id, itemId));
+
+  let priced = false;
+  let note: string | undefined;
+  if (basis === "sold" && soldMinor != null && currency) {
+    const converted = await toTrackingCurrency(itemId, soldMinor, currency);
+    if (!converted.ok) {
+      note = `Saved, but the price was not updated: ${converted.error}`;
+    } else {
+      await db.insert(marketPrices).values({
+        itemId,
+        priceCents: converted.minor,
+        currency: converted.currency,
+        source: "snkrdunk_sold",
+      });
+      priced = true;
+    }
+  } else if (wasSold) {
+    // Back to the ask: the newest stored price is still the sale, so re-read the ask.
+    const res = await refreshPriceFromSnkrdunk(itemId);
+    priced = res.ok;
+    if (!res.ok) note = `Switched to the lowest ask, but it could not be read yet: ${res.error}`;
+  }
+
+  revalidatePath("/");
+  revalidatePath("/items");
+  revalidatePath(`/items/${itemId}`);
+  return { ok: true, data: { priced, note } };
+}
+
+/** SNKRDUNK asks move slowly and each refresh is a request to a small site. */
+const SNKRDUNK_COOLDOWN_MS = 6 * 60 * 60 * 1000;
+
+/* ------------------------------------------------------------------ */
 /* Bulk eBay refresh                                                   */
 /* ------------------------------------------------------------------ */
 
@@ -361,7 +587,7 @@ export type BulkPriceOutcome = {
   itemName: string;
   status: "saved" | "skipped" | "no_data" | "error" | "cooldown";
   /** Where a saved price came from. TCGplayer is used for catalogue-linked items. */
-  source?: "tcgplayer" | "ebay";
+  source?: "tcgplayer" | "ebay" | "snkrdunk";
   priceCents?: number;
   currency?: string;
   confidence?: EstimateConfidence;
@@ -398,6 +624,12 @@ export type RefreshTargets = {
    * sales, so it is used instead of eBay asking prices). No eBay call, no cooldown.
    */
   tcg: PriceRefreshTarget[];
+  /**
+   * Held items linked to a SNKRDUNK page: priced from its asking price, and only when
+   * SNKRDUNK has none from TCGplayer or eBay. The cooldown is applied when they are
+   * refreshed.
+   */
+  snkrdunk: PriceRefreshTarget[];
 };
 
 /** Latest market-price timestamp per item. */
@@ -409,6 +641,45 @@ async function latestPricedAtByItem(): Promise<Map<string, Date>> {
   `);
   const out = new Map<string, Date>();
   for (const r of Array.from(rows)) out.set(r.item_id, new Date(r.last_at));
+  return out;
+}
+
+/** Which of these items are linked to a SNKRDUNK page. */
+async function snkrdunkLinkedIds(itemIds: string[]): Promise<Set<string>> {
+  if (itemIds.length === 0) return new Set();
+  const rows = await db
+    .select({ id: items.id })
+    .from(items)
+    .where(and(inArray(items.id, itemIds), sql`${items.snkrdunkId} IS NOT NULL`));
+  return new Set(rows.map((r) => r.id));
+}
+
+/** Which of these linked items are valued at the last sale you entered. */
+async function snkrdunkSoldBasisIds(itemIds: string[]): Promise<Set<string>> {
+  if (itemIds.length === 0) return new Set();
+  const rows = await db
+    .select({ id: items.id })
+    .from(items)
+    .where(
+      and(
+        inArray(items.id, itemIds),
+        eq(items.snkrdunkPriceBasis, "sold"),
+        sql`${items.snkrdunkId} IS NOT NULL AND ${items.snkrdunkSoldCents} IS NOT NULL`,
+      ),
+    );
+  return new Set(rows.map((r) => r.id));
+}
+
+/** Latest SNKRDUNK-sourced price per item (its own cooldown, whatever else priced it). */
+async function latestSnkrdunkPricedAt(itemIds: string[]): Promise<Map<string, Date>> {
+  const out = new Map<string, Date>();
+  if (itemIds.length === 0) return out;
+  const rows = await db
+    .select({ id: marketPrices.itemId, at: sql<Date>`MAX(${marketPrices.fetchedAt})` })
+    .from(marketPrices)
+    .where(and(inArray(marketPrices.itemId, itemIds), eq(marketPrices.source, "snkrdunk")))
+    .groupBy(marketPrices.itemId);
+  for (const r of rows) out.set(r.id, new Date(r.at));
   return out;
 }
 
@@ -441,12 +712,18 @@ export async function listPriceRefreshTargets(
   }
 
   const lastAt = await latestPricedAtByItem();
-  const covered = await tcgCoveredIds(candidates.map((c) => c.id));
+  const linked = await snkrdunkLinkedIds(candidates.map((c) => c.id));
+  const covered = await tcgCoveredIds(candidates.filter((c) => !linked.has(c.id)).map((c) => c.id));
   const cutoff = Date.now() - PRICE_REFRESH_COOLDOWN_MS;
   const eligible: PriceRefreshTarget[] = [];
   const onCooldown: PriceRefreshTarget[] = [];
   const tcg: PriceRefreshTarget[] = [];
+  const snkrdunk: PriceRefreshTarget[] = [];
   for (const c of candidates) {
+    if (linked.has(c.id)) {
+      snkrdunk.push(c);
+      continue;
+    }
     if (covered.has(c.id)) {
       tcg.push(c);
       continue;
@@ -455,7 +732,80 @@ export async function listPriceRefreshTargets(
     if (at && at.getTime() > cutoff) onCooldown.push(c);
     else eligible.push(c);
   }
-  return { eligible, onCooldown, tcg };
+  return { eligible, onCooldown, tcg, snkrdunk };
+}
+
+/**
+ * An item linked to SNKRDUNK that SNKRDUNK could not price: use TCGplayer's catalogue
+ * price if it covers the item, otherwise eBay. The row is written with the source
+ * that really priced it, and the message says why SNKRDUNK did not.
+ */
+async function fallBackFromSnkrdunk(
+  itemId: string,
+  itemName: string,
+  why: string,
+  opts: { acceptLowConfidence?: boolean; newOnly?: boolean },
+): Promise<BulkPriceOutcome> {
+  const because = `SNKRDUNK: ${why}`;
+
+  const tcg = (await applyCatalogPrices([itemId])).get(itemId);
+  if (tcg?.status === "saved") {
+    return {
+      itemId,
+      itemName,
+      status: "saved",
+      source: "tcgplayer",
+      priceCents: tcg.priceCents,
+      currency: tcg.currency,
+      message: `${because} Used TCGplayer instead.`,
+    };
+  }
+  if (tcg?.status === "uptodate") {
+    return {
+      itemId,
+      itemName,
+      status: "cooldown",
+      source: "tcgplayer",
+      message: "TCGplayer price is already up to date",
+    };
+  }
+
+  try {
+    const e = await refreshPriceFromEbay(itemId, {
+      acceptLowConfidence: opts.acceptLowConfidence,
+      newOnly: opts.newOnly,
+    });
+    if (!e.ok) {
+      const noData = e.error.startsWith("Not enough comparable");
+      return {
+        itemId,
+        itemName,
+        status: noData ? "no_data" : "error",
+        source: "ebay",
+        message: `${because} eBay: ${e.error}`,
+      };
+    }
+    return {
+      itemId,
+      itemName,
+      status: e.data.skipped ? "skipped" : "saved",
+      source: "ebay",
+      priceCents: e.data.priceCents,
+      currency: e.data.currency,
+      confidence: e.data.confidence,
+      sampleSize: e.data.sampleSize,
+      topSampleTitle: e.data.samples[0]?.title,
+      message: `${because} Used eBay instead.`,
+    };
+  } catch (err) {
+    return {
+      itemId,
+      itemName,
+      status: "error",
+      source: "ebay",
+      message: `${because} eBay: ${err instanceof Error ? err.message : String(err)}`,
+    };
+  }
 }
 
 /**
@@ -499,11 +849,59 @@ export async function refreshPricesForItems(
 
   // Items the catalogue can price take TCGplayer's market price (what the product
   // recently sold for) and never reach eBay (what sellers are asking).
-  const tcgOutcomes = await applyCatalogPrices(itemIds);
+  // Items linked to SNKRDUNK are priced from there first, and skip both of those
+  // unless SNKRDUNK has no price (see fallBackFromSnkrdunk).
+  const linked = await snkrdunkLinkedIds(itemIds);
+  const snkrdunkAt = await latestSnkrdunkPricedAt([...linked]);
+  const valuedAtSale = await snkrdunkSoldBasisIds([...linked]);
+  const tcgOutcomes = await applyCatalogPrices(itemIds.filter((id) => !linked.has(id)));
 
   const outcomes = await Promise.all(
     itemIds.map(async (itemId): Promise<BulkPriceOutcome> => {
       const itemName = nameById.get(itemId) ?? "(unknown)";
+      if (linked.has(itemId)) {
+        if (valuedAtSale.has(itemId)) {
+          return {
+            itemId,
+            itemName,
+            status: "cooldown",
+            source: "snkrdunk",
+            message: "Valued at your last SNKRDUNK sale",
+          };
+        }
+        // Cooldown: SNKRDUNK priced it within 6 hours, or anything priced it within the
+        // hour (which is what a fallback just did, so a slab SNKRDUNK has no ask for
+        // is not looked up on SNKRDUNK and eBay again at every refresh).
+        const at = opts.ignoreCooldown ? undefined : snkrdunkAt.get(itemId);
+        const anyAt = lastAt.get(itemId);
+        const freshSnk = at && Date.now() - at.getTime() < SNKRDUNK_COOLDOWN_MS;
+        const freshAny = anyAt && anyAt.getTime() > cutoff;
+        if (freshSnk || freshAny) {
+          return {
+            itemId,
+            itemName,
+            status: "cooldown",
+            source: "snkrdunk",
+            message: freshSnk
+              ? "SNKRDUNK price is already up to date"
+              : "Priced recently: try again in a while",
+          };
+        }
+        const res = await refreshPriceFromSnkrdunk(itemId);
+        if (res.ok) {
+          return {
+            itemId,
+            itemName,
+            status: "saved",
+            source: "snkrdunk",
+            priceCents: res.data.priceCents,
+            currency: res.data.currency,
+          };
+        }
+        // SNKRDUNK has no price (out of stock, unreadable, unreachable): fall back to
+        // TCGplayer if the catalogue covers the item, then to eBay.
+        return fallBackFromSnkrdunk(itemId, itemName, res.error, opts);
+      }
       const fromCatalogue = tcgOutcomes.get(itemId);
       if (fromCatalogue) {
         if (fromCatalogue.status === "saved") {
