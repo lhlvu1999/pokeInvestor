@@ -82,6 +82,8 @@ def describe(status: int | None, body: dict[str, Any]) -> tuple[bool, str]:
             f"{body.get('cooldown', 0)} priced recently",
             f"{body.get('errors', 0)} errors",
         ]
+        if body.get("held"):
+            bits.insert(1, f"{body['held']} held for review (price moved a lot)")
         tail = ""
         if body.get("stopped") == "budget":
             tail = "; stopped early (time budget), the rest next run"

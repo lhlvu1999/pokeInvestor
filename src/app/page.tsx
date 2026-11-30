@@ -30,6 +30,7 @@ import { getAnnualizedReturn } from "@/lib/server/annualized";
 import { getSellTargetHits } from "@/lib/server/sell_target_hits";
 import { getPriceFloorHits } from "@/lib/server/price_floor_hits";
 import { getDataIssues } from "@/lib/server/data_checks";
+import { pendingHoldSummary } from "@/lib/server/price_holds";
 import { getLastBackupAt } from "@/lib/server/backup";
 import { daysSinceBackup } from "@/lib/calc/backup";
 import { AnnualizedCard } from "@/components/dashboard/AnnualizedCard";
@@ -117,6 +118,7 @@ export default async function DashboardPage({
     sellTargetHits,
     floorHitList,
     dataIssues,
+    heldPrices,
     lastBackupAt,
     tagContext,
   ] = await Promise.all([
@@ -148,6 +150,7 @@ export default async function DashboardPage({
     safe("sell targets", () => getSellTargetHits(), []),
     safe("price floors", () => getPriceFloorHits(), []),
     safe("data checks", () => getDataIssues(), []),
+    safe("held prices", () => pendingHoldSummary(), { count: 0, names: [] as string[] }),
     safe("last backup", () => getLastBackupAt(), null),
     safe("tag context", () => getTagContext(), { setTags: [], readyToMerge: [] }),
   ]);
@@ -177,6 +180,7 @@ export default async function DashboardPage({
       costDisplay: summary.investedUnpriced,
     },
     latestPriceAt: lastPricedAt,
+    priceHolds: heldPrices,
     sell: {
       count: strongSell.length,
       names: strongSell.map((c) => c.name),

@@ -32,7 +32,9 @@ import {
   type EstimateConfidence,
 } from "@/lib/calc/price_estimate";
 import { getRate } from "@/lib/fx";
+import { describeHold } from "@/lib/calc/price_guard";
 import { getPriceChartingToken } from "./settings";
+import { writeCheckedPrice, type HeldPrice } from "./price_write";
 import { applyCatalogPrices, tcgCoveredIds } from "./tcg_prices";
 import type { ActionResult } from "./items";
 
@@ -111,6 +113,8 @@ export async function refreshPriceFromPriceCharting(itemId: string): Promise<
     currency: CurrencyCode;
     productName: string;
     rawUsdCents: number;
+    /** Set when the price moved so much from the last one that it was held, not stored. */
+    held: HeldPrice | null;
   }>
 > {
   const [item] = await db
@@ -176,7 +180,7 @@ export async function refreshPriceFromPriceCharting(itemId: string): Promise<
     }
   }
 
-  await db.insert(marketPrices).values({
+  const written = await writeCheckedPrice({
     itemId,
     priceCents: priceInTarget,
     currency: targetCurrency,
@@ -193,6 +197,7 @@ export async function refreshPriceFromPriceCharting(itemId: string): Promise<
       currency: targetCurrency,
       productName: product.productName,
       rawUsdCents: usdCents,
+      held: written.held,
     },
   };
 }
@@ -217,6 +222,8 @@ export type EbayRefreshResult = {
   samples: { title: string; totalMinor: number; itemWebUrl: string | null }[];
   /** True when nothing was written because confidence was too low. */
   skipped: boolean;
+  /** Set when the price moved so much from the last eBay price that it was held, not stored. */
+  held: HeldPrice | null;
 };
 
 /**
@@ -320,18 +327,20 @@ export async function refreshPriceFromEbay(
     totalMatching,
     samples,
     skipped: false,
+    held: null,
   };
 
   if (estimate.confidence === "low" && !opts.acceptLowConfidence) {
     return { ok: true, data: { ...base, skipped: true } };
   }
 
-  await db.insert(marketPrices).values({
+  const written = await writeCheckedPrice({
     itemId,
     priceCents: priceInTarget,
     currency: targetCurrency,
     source: "ebay",
   });
+  base.held = written.held;
 
   // Fill in a missing picture from the listings we just priced from. Only
   // when the price was accepted (so a low-confidence, possibly mismatched
@@ -380,6 +389,8 @@ export type SnkrdunkRefreshResult = {
    * last sale you entered (see `setSnkrdunkSale`).
    */
   saved: boolean;
+  /** Set when the ask moved so much from the last SNKRDUNK price that it was held, not stored. */
+  held: HeldPrice | null;
 };
 
 /**
@@ -473,13 +484,16 @@ export async function refreshPriceFromSnkrdunk(
 
   // A slab valued at your last sale keeps that price: the ask is shown, not stored.
   const valuedAtSale = item.snkrdunkPriceBasis === "sold" && item.snkrdunkSoldCents != null;
+  let held: HeldPrice | null = null;
   if (!valuedAtSale) {
-    await db.insert(marketPrices).values({
-      itemId,
-      priceCents: priceInTarget,
-      currency: targetCurrency,
-      source: "snkrdunk",
-    });
+    held = (
+      await writeCheckedPrice({
+        itemId,
+        priceCents: priceInTarget,
+        currency: targetCurrency,
+        source: "snkrdunk",
+      })
+    ).held;
   }
 
   revalidatePath("/");
@@ -493,7 +507,8 @@ export async function refreshPriceFromSnkrdunk(
       rawMinor: quote.minor,
       grade,
       title: quote.title,
-      saved: !valuedAtSale,
+      saved: !valuedAtSale && !held,
+      held,
     },
   };
 }
@@ -585,7 +600,7 @@ const SNKRDUNK_COOLDOWN_MS = 6 * 60 * 60 * 1000;
 export type BulkPriceOutcome = {
   itemId: string;
   itemName: string;
-  status: "saved" | "skipped" | "no_data" | "error" | "cooldown";
+  status: "saved" | "skipped" | "no_data" | "error" | "cooldown" | "held";
   /** Where a saved price came from. TCGplayer is used for catalogue-linked items. */
   source?: "tcgplayer" | "ebay" | "snkrdunk";
   priceCents?: number;
@@ -760,6 +775,17 @@ async function fallBackFromSnkrdunk(
       message: `${because} Used TCGplayer instead.`,
     };
   }
+  if (tcg?.status === "held") {
+    return {
+      itemId,
+      itemName,
+      status: "held",
+      source: "tcgplayer",
+      priceCents: tcg.priceCents,
+      currency: tcg.currency,
+      message: `${because} Used TCGplayer instead. ${describeHold("tcgplayer", tcg.currency, tcg.held)}`,
+    };
+  }
   if (tcg?.status === "uptodate") {
     return {
       itemId,
@@ -785,17 +811,18 @@ async function fallBackFromSnkrdunk(
         message: `${because} eBay: ${e.error}`,
       };
     }
+    const e2 = e.data;
     return {
       itemId,
       itemName,
-      status: e.data.skipped ? "skipped" : "saved",
+      status: e2.skipped ? "skipped" : e2.held ? "held" : "saved",
       source: "ebay",
-      priceCents: e.data.priceCents,
-      currency: e.data.currency,
-      confidence: e.data.confidence,
-      sampleSize: e.data.sampleSize,
-      topSampleTitle: e.data.samples[0]?.title,
-      message: `${because} Used eBay instead.`,
+      priceCents: e2.priceCents,
+      currency: e2.currency,
+      confidence: e2.confidence,
+      sampleSize: e2.sampleSize,
+      topSampleTitle: e2.samples[0]?.title,
+      message: `${because} Used eBay instead.${e2.held ? " " + describeHold("ebay", e2.currency, e2.held) : ""}`,
     };
   } catch (err) {
     return {
@@ -892,10 +919,11 @@ export async function refreshPricesForItems(
           return {
             itemId,
             itemName,
-            status: "saved",
+            status: res.data.held ? "held" : "saved",
             source: "snkrdunk",
             priceCents: res.data.priceCents,
             currency: res.data.currency,
+            message: res.data.held ? describeHold("snkrdunk", res.data.currency, res.data.held) : undefined,
           };
         }
         // SNKRDUNK has no price (out of stock, unreadable, unreachable): fall back to
@@ -912,6 +940,17 @@ export async function refreshPricesForItems(
             source: "tcgplayer",
             priceCents: fromCatalogue.priceCents,
             currency: fromCatalogue.currency,
+          };
+        }
+        if (fromCatalogue.status === "held") {
+          return {
+            itemId,
+            itemName,
+            status: "held",
+            source: "tcgplayer",
+            priceCents: fromCatalogue.priceCents,
+            currency: fromCatalogue.currency,
+            message: describeHold("tcgplayer", fromCatalogue.currency, fromCatalogue.held),
           };
         }
         if (fromCatalogue.status === "uptodate") {
@@ -954,13 +993,14 @@ export async function refreshPricesForItems(
         return {
           itemId,
           itemName,
-          status: d.skipped ? "skipped" : "saved",
+          status: d.skipped ? "skipped" : d.held ? "held" : "saved",
           source: "ebay",
           priceCents: d.priceCents,
           currency: d.currency,
           confidence: d.confidence,
           sampleSize: d.sampleSize,
           topSampleTitle: d.samples[0]?.title,
+          message: d.held ? describeHold("ebay", d.currency, d.held) : undefined,
         };
       } catch (err) {
         return {

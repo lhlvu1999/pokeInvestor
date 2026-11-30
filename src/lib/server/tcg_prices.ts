@@ -10,13 +10,15 @@
 
 import { sql } from "drizzle-orm";
 import { db } from "@/db/client";
-import { marketPrices } from "@/db/schema";
 import { needsTcgWrite, usableCatalogUsdCents } from "@/lib/calc/tcg_price";
 import { convertMinor, isSupportedCurrency, type CurrencyCode } from "@/lib/currency";
 import { getRate } from "@/lib/fx";
+import { writeCheckedPrices, type HeldPrice } from "./price_write";
 
 export type TcgOutcome =
   | { status: "saved"; priceCents: number; currency: string; usdCents: number }
+  /** The price moved so much from the last TCGplayer price that it was held for review. */
+  | { status: "held"; priceCents: number; currency: string; usdCents: number; held: HeldPrice }
   | { status: "uptodate" }
   | { status: "error"; message: string };
 
@@ -131,7 +133,7 @@ export async function applyCatalogPrices(
   }
 
   if (toWrite.length > 0) {
-    await db.insert(marketPrices).values(
+    const results = await writeCheckedPrices(
       toWrite.map((w) => ({
         itemId: w.itemId,
         priceCents: w.priceCents,
@@ -139,14 +141,21 @@ export async function applyCatalogPrices(
         source: "tcgplayer" as const,
       })),
     );
-    for (const w of toWrite) {
-      outcomes.set(w.itemId, {
-        status: "saved",
-        priceCents: w.priceCents,
-        currency: w.currency,
-        usdCents: w.usd,
-      });
-    }
+    toWrite.forEach((w, i) => {
+      const r = results[i];
+      outcomes.set(
+        w.itemId,
+        r.status === "held"
+          ? {
+              status: "held",
+              priceCents: w.priceCents,
+              currency: w.currency,
+              usdCents: w.usd,
+              held: { heldCents: r.heldCents, baselineCents: r.baselineCents, ratio: r.ratio },
+            }
+          : { status: "saved", priceCents: w.priceCents, currency: w.currency, usdCents: w.usd },
+      );
+    });
   }
   return outcomes;
 }

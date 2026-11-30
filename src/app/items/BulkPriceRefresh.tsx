@@ -88,11 +88,12 @@ export function BulkPriceRefresh({
     setStatus("done");
     const saved = collected.filter((r) => r.status === "saved").length;
     const skipped = collected.filter((r) => r.status === "skipped").length;
+    const heldCount = collected.filter((r) => r.status === "held").length;
     toast.show({
       kind: saved > 0 ? "success" : "info",
       message: `Priced ${saved} item${saved === 1 ? "" : "s"}${
         skipped > 0 ? ` · ${skipped} skipped (low confidence)` : ""
-      }`,
+      }${heldCount > 0 ? ` · ${heldCount} held for review (price jumped)` : ""}`,
     });
     router.refresh();
   }
@@ -102,6 +103,8 @@ export function BulkPriceRefresh({
   const noData = results.filter((r) => r.status === "no_data");
   const errored = results.filter((r) => r.status === "error");
   const cooled = results.filter((r) => r.status === "cooldown");
+  // A price that moved a lot from the last one: not stored until you approve it.
+  const held = results.filter((r) => r.status === "held");
   // Cooldown isn't a problem to fix — it's the guard working — so it is
   // reported in the counters but kept out of "needs attention".
   const problems = [...skipped, ...noData, ...errored];
@@ -199,6 +202,7 @@ export function BulkPriceRefresh({
               {done} / {total}
               {saved.length > 0 && ` · ${saved.length} saved`}
               {skipped.length > 0 && ` · ${skipped.length} skipped`}
+              {held.length > 0 && ` · ${held.length} held`}
               {noData.length > 0 && ` · ${noData.length} no data`}
               {cooled.length > 0 && ` · ${cooled.length} on cooldown`}
               {errored.length > 0 && ` · ${errored.length} errors`}
@@ -248,6 +252,31 @@ export function BulkPriceRefresh({
                       matched: {r.topSampleTitle}
                     </span>
                   )}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {held.length > 0 && (
+          <div className="flex flex-col gap-1.5">
+            <div className="text-[11px] uppercase tracking-wider text-amber-700 dark:text-amber-400">
+              Held for review ({held.length}) — the price moved a lot, so it was not
+              saved.{" "}
+              <Link href="/items/held-prices" className="underline hover:no-underline">
+                Review
+              </Link>
+            </div>
+            <div className="max-h-40 overflow-y-auto border border-zinc-200 dark:border-zinc-800 rounded divide-y divide-zinc-200 dark:divide-zinc-800">
+              {held.map((r) => (
+                <div key={r.itemId} className="px-2.5 py-1.5 text-xs flex flex-col gap-0.5">
+                  <Link
+                    href={`/items/${r.itemId}`}
+                    className="font-medium hover:underline truncate"
+                  >
+                    {r.itemName}
+                  </Link>
+                  {r.message && <span className="text-zinc-500">{r.message}</span>}
                 </div>
               ))}
             </div>

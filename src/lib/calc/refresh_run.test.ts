@@ -133,13 +133,42 @@ describe("runRefresh", () => {
   });
 });
 
+describe("held prices", () => {
+  it("are counted on their own, listed as needing attention, and are not failures", async () => {
+    const plan: RefreshOutcome["status"][] = ["saved", "held", "held", "saved", "held"];
+    let n = 0;
+    const sum = await runRefresh(
+      targets(5),
+      async (ids) => ({
+        ok: true,
+        data: ids.map((_, i) => out(plan[n++], i, "Held for review: eBay price is +85%")),
+      }),
+      opts({ chunkSize: 5 }),
+    );
+    expect(sum).toMatchObject({ saved: 2, held: 3, errors: 0, firstError: null, stopped: null });
+    expect(sum.problems.map((p) => p.status)).toEqual(["held", "held", "held"]);
+    expect(sum.problems[0].message).toContain("Held for review");
+    expect(runSucceeded(sum)).toBe(true);
+  });
+
+  it("do not make a chunk count as failed", async () => {
+    const sum = await runRefresh(
+      targets(9),
+      async (ids) => ({ ok: true, data: ids.map(() => out("held")) }),
+      opts(),
+    );
+    expect(sum.stopped).toBeNull();
+    expect(sum.attempted).toBe(9);
+  });
+});
+
 describe("withCooledDown", () => {
   it("adds recently priced items to what was considered and to the cooldown count", async () => {
     const base = await runRefresh(targets(3), async (ids) => ({ ok: true, data: ids.map(() => out("saved")) }), opts());
     const s = withCooledDown(base, 5);
     expect(s).toMatchObject({ considered: 8, attempted: 3, saved: 3, cooldown: 5 });
     // The three numbers add up to everything held.
-    expect(s.saved + s.skipped + s.noData + s.errors + s.cooldown).toBe(s.considered);
+    expect(s.saved + s.skipped + s.noData + s.errors + s.cooldown + s.held).toBe(s.considered);
   });
   it("leaves the rest of the summary alone", async () => {
     const base = await runRefresh([], async () => ({ ok: true, data: [] }), opts());

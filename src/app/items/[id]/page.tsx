@@ -20,6 +20,8 @@ import { RefreshPriceButton } from "./RefreshPriceButton";
 import { EbayPricePanel } from "./EbayPricePanel";
 import { SnkrdunkPanel } from "./SnkrdunkPanel";
 import { getLastSnkrdunkAsk } from "@/lib/server/snkrdunk_links";
+import { listPendingHoldsForItem } from "@/lib/server/price_holds";
+import { HeldPriceList } from "@/components/HeldPriceList";
 import { PriceHistoryChart } from "@/components/PriceHistoryChart";
 import { getItemPriceHistory } from "@/lib/server/price_analytics";
 import { RenameItemForm } from "./RenameItemForm";
@@ -84,10 +86,12 @@ export default async function ItemDetailPage({
   // Parallel-fetch the YouTube-insight signals for this item. The pipeline
   // may not have run yet (or this item may have no mentions linked) — both
   // queries handle that gracefully.
-  const [itemMentions, insightSummary, priceHistory] = await Promise.all([
+  const [itemMentions, insightSummary, priceHistory, heldPrices] = await Promise.all([
     listMentionsForItem(id, { limit: 20 }),
     getItemInsightSummary(id),
     getItemPriceHistory(id),
+    // Not essential: if it fails the page still shows.
+    listPendingHoldsForItem(id).catch(() => []),
   ]);
 
   // Linked catalogue product (TCGplayer price), if the item has been linked.
@@ -279,6 +283,22 @@ export default async function ItemDetailPage({
       {/* The set it belongs to, what you hold in it, and the way to its analytics. */}
       {setLink && setHoldings && (
         <SetHoldingsCard set={setLink} holdings={setHoldings} currentItemId={item.id} compact />
+      )}
+
+      {heldPrices.length > 0 && (
+        <Card className="p-4 flex flex-col gap-3">
+          <div>
+            <div className="text-sm font-medium">
+              {heldPrices.length === 1 ? "A price" : `${heldPrices.length} prices`} held for review
+            </div>
+            <p className="text-xs text-zinc-500 mt-0.5 max-w-prose leading-relaxed">
+              This price changed a lot from the last one from the same source, so it is not
+              used yet: the market price above is still the old one. It is saved by itself if
+              the next refresh agrees, or you can decide now.
+            </p>
+          </div>
+          <HeldPriceList rows={heldPrices} showItem={false} />
+        </Card>
       )}
 
       {/* Everything you check first, in one card: the numbers beside what they mean. */}

@@ -4,6 +4,7 @@ import { useMemo, useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import { Card, Checkbox, Select, TextInput } from "@/components/ui";
 import { formatAmount } from "@/lib/currency";
+import { describeHold } from "@/lib/calc/price_guard";
 import {
   DEFAULT_SNKRDUNK_GRADE,
   SNKRDUNK_GRADES,
@@ -22,6 +23,7 @@ import {
 type Result =
   | { kind: "ok"; priceText: string; title: string | null }
   | { kind: "linked"; message: string } // link saved, but no price (e.g. out of stock)
+  | { kind: "held"; message: string } // link saved; the price jumped, so it awaits review
   | { kind: "error"; message: string };
 
 /** Where a row's search for matching SNKRDUNK cards stands. */
@@ -94,7 +96,12 @@ function Row({
       setLinkedId(id);
       if (!id) return; // an emptied box clears the link
       const priced = await refreshPriceFromSnkrdunk(row.itemId);
-      if (priced.ok) {
+      if (priced.ok && priced.data.held) {
+        setResult({
+          kind: "held",
+          message: describeHold("snkrdunk", priced.data.currency, priced.data.held),
+        });
+      } else if (priced.ok) {
         setResult({
           kind: "ok",
           priceText: formatAmount(priced.data.priceCents, priced.data.currency),
@@ -263,6 +270,14 @@ function Row({
               Page: {result.title}
             </span>
           )}
+        </div>
+      )}
+      {result?.kind === "held" && (
+        <div className="text-[11px] text-amber-700 dark:text-amber-400">
+          Link saved. {result.message}{" "}
+          <Link href="/items/held-prices" className="underline hover:no-underline">
+            Review
+          </Link>
         </div>
       )}
       {result?.kind === "linked" && (
