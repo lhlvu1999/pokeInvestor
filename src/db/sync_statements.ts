@@ -18,11 +18,19 @@ export const SCHEMA_STATEMENTS: string[] = [
 
   // ALTER TYPE ADD VALUE supports IF NOT EXISTS natively.
   `ALTER TYPE price_source ADD VALUE IF NOT EXISTS 'pricecharting'`,
+  `ALTER TYPE price_source ADD VALUE IF NOT EXISTS 'snkrdunk'`,
+  `ALTER TYPE price_source ADD VALUE IF NOT EXISTS 'snkrdunk_sold'`,
 
   // items: optional metadata + tags.
   `ALTER TABLE items ADD COLUMN IF NOT EXISTS source_url text`,
   `ALTER TABLE items ADD COLUMN IF NOT EXISTS pricecharting_id text`,
   `ALTER TABLE items ADD COLUMN IF NOT EXISTS ebay_query text`,
+  `ALTER TABLE items ADD COLUMN IF NOT EXISTS snkrdunk_id text`,
+  `ALTER TABLE items ADD COLUMN IF NOT EXISTS snkrdunk_grade text`,
+  `ALTER TABLE items ADD COLUMN IF NOT EXISTS snkrdunk_sold_cents bigint`,
+  `ALTER TABLE items ADD COLUMN IF NOT EXISTS snkrdunk_sold_currency varchar(3)`,
+  `ALTER TABLE items ADD COLUMN IF NOT EXISTS snkrdunk_sold_on date`,
+  `ALTER TABLE items ADD COLUMN IF NOT EXISTS snkrdunk_price_basis text`,
   `ALTER TABLE items ADD COLUMN IF NOT EXISTS tags text[] NOT NULL DEFAULT ARRAY[]::text[]`,
   `CREATE INDEX IF NOT EXISTS items_tags_idx ON items USING gin (tags)`,
   `ALTER TABLE items ADD COLUMN IF NOT EXISTS aliases text[] NOT NULL DEFAULT ARRAY[]::text[]`,

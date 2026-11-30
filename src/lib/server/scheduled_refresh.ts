@@ -20,7 +20,7 @@ export async function runScheduledRefresh(): Promise<ScheduledResult> {
   if (running) return { ok: false, status: 409, error: "A refresh is already running." };
   running = true;
   try {
-    const { eligible, onCooldown, tcg } = await listPriceRefreshTargets(true);
+    const { eligible, onCooldown, tcg, snkrdunk } = await listPriceRefreshTargets(true);
 
     // Items the catalogue can price use TCGplayer's market price and need no eBay
     // call, so they are done first and do not depend on eBay being reachable.
@@ -34,9 +34,13 @@ export async function runScheduledRefresh(): Promise<ScheduledResult> {
         ebayWhy = err instanceof EbayError ? err.message : "Could not reach eBay.";
       }
     }
-    if (ebayWhy && tcg.length === 0) return { ok: false, status: 503, error: ebayWhy };
+    if (ebayWhy && tcg.length === 0 && snkrdunk.length === 0) {
+      return { ok: false, status: 503, error: ebayWhy };
+    }
 
-    const queue = ebayWhy ? tcg : [...tcg, ...eligible];
+    // Items linked to SNKRDUNK are priced from its page first (they fall back to
+    // TCGplayer or eBay only when it has no price, and that fallback needs eBay).
+    const queue = ebayWhy ? [...tcg, ...snkrdunk] : [...tcg, ...snkrdunk, ...eligible];
     const done = await runRefresh(queue, (ids) => refreshPricesForItems(ids), {
       ...DEFAULTS,
       now: Date.now,

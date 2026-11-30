@@ -121,7 +121,7 @@ export default async function DashboardPage({
     tagContext,
   ] = await Promise.all([
     getCashflowLines(displayCurrency, { itemIdsFilter: cashflowItemIds }),
-    getPortfolioValueSeries(displayCurrency),
+    getPortfolioValueSeries(displayCurrency, { fine: true }),
     getPriceAnalytics(displayCurrency, dash),
     getPendingDeliveries(displayCurrency),
     listPriceRefreshTargets(true),
@@ -241,6 +241,7 @@ export default async function DashboardPage({
             targets={refreshTargets.eligible}
             onCooldown={refreshTargets.onCooldown}
             tcg={refreshTargets.tcg}
+            snkrdunk={refreshTargets.snkrdunk}
           />
           <ButtonLink href="/transactions/new">Add transaction</ButtonLink>
         </div>

@@ -4,7 +4,7 @@ import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { setManualPrice } from "@/lib/server/prices";
 import { minorToDecimalString } from "@/lib/currency";
-import { Button, Field, TextInput } from "@/components/ui";
+import { Button, Field, Select, TextInput } from "@/components/ui";
 import { CurrencyPicker } from "@/components/CurrencyPicker";
 
 export function MarketPriceForm({
@@ -22,6 +22,7 @@ export function MarketPriceForm({
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
   const [pickedCurrency, setPickedCurrency] = useState(currency);
+  const [source, setSource] = useState<"manual" | "snkrdunk">("manual");
   const [value, setValue] = useState(
     currentMinor != null ? minorToDecimalString(currentMinor, currency) : "",
   );
@@ -33,6 +34,7 @@ export function MarketPriceForm({
         itemId,
         price: String(formData.get("price") ?? ""),
         currency: pickedCurrency,
+        source,
       });
       if (!res.ok) {
         setError(res.error);
@@ -60,6 +62,21 @@ export function MarketPriceForm({
           disabled={currencyLocked}
           onChange={(e) => setPickedCurrency(e.target.value)}
         />
+      </Field>
+      <Field
+        label="Source"
+        htmlFor="source"
+        hint="SNKRDUNK shows a lowest ask. Enter it as shown on the site."
+      >
+        <Select
+          id="source"
+          name="source"
+          value={source}
+          onChange={(e) => setSource(e.target.value as "manual" | "snkrdunk")}
+        >
+          <option value="manual">My own estimate</option>
+          <option value="snkrdunk">SNKRDUNK</option>
+        </Select>
       </Field>
       <Field label="Price per unit" htmlFor="price">
         <TextInput

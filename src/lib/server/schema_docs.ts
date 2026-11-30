@@ -26,6 +26,9 @@ items
   id uuid, name text, set_code text, card_number text, image_url text,
   note text, source_url text, pricecharting_id text, tags text[],
   aliases text[], created_at timestamptz,
+  snkrdunk_id text null, snkrdunk_grade text null,  -- SNKRDUNK product + grade ('psa_10'): when set, priced from its lowest ask
+  snkrdunk_sold_cents bigint null, snkrdunk_sold_currency varchar(3) null, snkrdunk_sold_on date null,  -- last sale typed in by the person
+  snkrdunk_price_basis text null,  -- 'ask' (default) | 'sold': which number values the slab
   catalog_product_id bigint null → catalog_products (linked sealed product),
   catalog_link_skipped bool (true = deliberately not in the catalogue),
   catalog_link_source text null ('auto' = linked by the daily sync, 'manual', 'declined'),
@@ -51,7 +54,7 @@ transactions
 market_prices
   id uuid, item_id uuid → items,
   price_cents integer, currency varchar(3),
-  source text ('manual' | 'tcgplayer' | 'ebay' | 'pricecharting'),
+  source text ('manual' | 'tcgplayer' | 'ebay' | 'pricecharting' | 'snkrdunk' | 'snkrdunk_sold'),
   fetched_at timestamptz
   -- Time-series. For "current price" pick MAX(fetched_at) per item.
 
