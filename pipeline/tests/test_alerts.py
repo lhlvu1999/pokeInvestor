@@ -37,7 +37,7 @@ def _fake_conn(fetch_responses: list[list[dict[str, Any]]]) -> Any:
 
 
 def test_no_webhook_url_is_noop() -> None:
-    with patch("poke_pipeline.alerts.httpx.Client") as client:
+    with patch("poke_pipeline.webhook.httpx.Client") as client:
         send_mention_alerts(
             _fake_conn([]),
             webhook_url=None,
@@ -51,7 +51,7 @@ def test_no_webhook_url_is_noop() -> None:
 
 def test_no_matched_items_is_noop() -> None:
     # Nothing matches held (empty response), nothing matches watchlist (empty).
-    with patch("poke_pipeline.alerts.httpx.Client") as client:
+    with patch("poke_pipeline.webhook.httpx.Client") as client:
         send_mention_alerts(
             _fake_conn([[], []]),
             webhook_url="https://example.com/hook",
@@ -67,7 +67,7 @@ def test_no_matched_items_is_noop() -> None:
 
 def test_no_held_and_no_watchlist_is_noop() -> None:
     # Mention has an item_id but user doesn't hold it AND it's not watchlisted.
-    with patch("poke_pipeline.alerts.httpx.Client") as client:
+    with patch("poke_pipeline.webhook.httpx.Client") as client:
         send_mention_alerts(
             _fake_conn([[], []]),
             webhook_url="https://example.com/hook",
@@ -86,7 +86,7 @@ def test_no_held_and_no_watchlist_is_noop() -> None:
 
 
 def test_posts_when_held_item_matched() -> None:
-    with patch("poke_pipeline.alerts.httpx.Client") as client:
+    with patch("poke_pipeline.webhook.httpx.Client") as client:
         posted = client.return_value.__enter__.return_value
         send_mention_alerts(
             _fake_conn(
@@ -131,7 +131,7 @@ def test_posts_when_held_item_matched() -> None:
 def test_posts_when_watchlist_matched_by_item_id() -> None:
     """User has 'xyz' on their watchlist (linked to item_id) but doesn't
     hold it. The alert should still fire, under the *Watchlist* section."""
-    with patch("poke_pipeline.alerts.httpx.Client") as client:
+    with patch("poke_pipeline.webhook.httpx.Client") as client:
         posted = client.return_value.__enter__.return_value
         send_mention_alerts(
             _fake_conn(
@@ -173,7 +173,7 @@ def test_posts_when_watchlist_matched_by_name() -> None:
     """Floating watchlist entry (no item_id) matches on lower(raw_name).
     The mention has no item_id either, so `_held_item_ids` never queries
     the DB — the first fetchall call is straight to _watchlist_matches."""
-    with patch("poke_pipeline.alerts.httpx.Client") as client:
+    with patch("poke_pipeline.webhook.httpx.Client") as client:
         posted = client.return_value.__enter__.return_value
         send_mention_alerts(
             _fake_conn(
@@ -209,7 +209,7 @@ def test_posts_when_watchlist_matched_by_name() -> None:
 def test_does_not_double_report_held_and_watchlisted() -> None:
     """If an item is BOTH held and on the watchlist, only the held
     section should mention it — no duplicate line."""
-    with patch("poke_pipeline.alerts.httpx.Client") as client:
+    with patch("poke_pipeline.webhook.httpx.Client") as client:
         posted = client.return_value.__enter__.return_value
         send_mention_alerts(
             _fake_conn(

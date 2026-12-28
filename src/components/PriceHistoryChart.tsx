@@ -4,19 +4,33 @@ import {
   sortAscending,
   type PricePoint,
 } from "@/lib/calc/price_history";
+import {
+  chartFrame,
+  markPosition,
+  type Mark,
+} from "@/lib/calc/price_chart_marks";
 
 /**
  * Market-price history for a single item. Renders as a line with a
  * shaded band; the y-axis is padded around the observed range rather
  * than anchored at zero, because for a $150 product a 0-based axis
  * flattens every real move into a straight line.
+ *
+ * With `marks` (the days you bought and sold) and `avgCostCents` (what the units you hold cost
+ * on average), it also shows where you got in and out against the price, and a dashed level to
+ * read the price against. Both are in the chart's currency; the caller leaves them out when the
+ * trades are in another one.
  */
 export function PriceHistoryChart({
   points,
   currency,
+  marks = [],
+  avgCostCents = null,
 }: {
   points: PricePoint[];
   currency: string;
+  marks?: Mark[];
+  avgCostCents?: number | null;
 }) {
   const bounds = seriesBounds(points);
   if (!bounds || bounds.count === 0) {
@@ -38,26 +52,25 @@ export function PriceHistoryChart({
   }
 
   const sorted = sortAscending(points);
-  const w = 480;
-  const h = 120;
-  const padL = 44;
+  // Roomier than it was (480 × 120): the chart sits in a narrow column on a computer, where a
+  // 4:1 box came out about 50px tall with type too small to read.
+  const w = 320;
+  const h = 150;
+  const padL = 42;
   const padR = 8;
   const padT = 10;
   const padB = 20;
 
-  // Pad the value range by 10% so the line doesn't graze the frame, and
-  // guard the degenerate all-identical-prices case.
-  const span = bounds.maxCents - bounds.minCents;
-  const pad = span === 0 ? Math.max(1, bounds.maxCents * 0.05) : span * 0.1;
-  const lo = bounds.minCents - pad;
-  const hi = bounds.maxCents + pad;
-
-  const t0 = sorted[0].fetchedAt.getTime();
-  const t1 = sorted[sorted.length - 1].fetchedAt.getTime();
+  // The value axis is padded by 10% so the line doesn't graze the frame, and holds the marks
+  // and the cost level too. The time axis is the price line's span.
+  const frame = chartFrame(sorted, marks, avgCostCents) as NonNullable<
+    ReturnType<typeof chartFrame>
+  >;
+  const { lo, hi, t0, t1 } = frame;
   const tSpan = t1 - t0 || 1;
 
-  const x = (p: PricePoint) =>
-    padL + ((p.fetchedAt.getTime() - t0) / tSpan) * (w - padL - padR);
+  const xAt = (ms: number) => padL + ((ms - t0) / tSpan) * (w - padL - padR);
+  const x = (p: PricePoint) => xAt(p.fetchedAt.getTime());
   const y = (cents: number) =>
     padT + (1 - (cents - lo) / (hi - lo)) * (h - padT - padB);
 
@@ -80,6 +93,11 @@ export function PriceHistoryChart({
     : "fill-rose-500/10 dark:fill-rose-400/10";
 
   const fmtDate = (dt: Date) => `${dt.getUTCDate()}/${dt.getUTCMonth() + 1}`;
+  const t0Year = new Date(t0).getUTCFullYear();
+  // Trades outside the span of the prices sit at the chart's edge, drawn as outlines.
+  const anyOutside = marks.some(
+    (m) => markPosition(m.at.getTime(), t0, t1).outside !== null,
+  );
 
   return (
     <div className="w-full">
@@ -88,9 +106,13 @@ export function PriceHistoryChart({
         width="100%"
         preserveAspectRatio="xMidYMid meet"
         className="block"
-        style={{ maxHeight: "160px" }}
+        style={{ maxHeight: "190px" }}
         role="img"
-        aria-label="Market price history"
+        aria-label={
+          marks.length > 0 || avgCostCents
+            ? "Market price history with your purchases, sales and average cost"
+            : "Market price history"
+        }
       >
         {[0, 0.5, 1].map((f) => {
           const cents = lo + (hi - lo) * (1 - f);
@@ -109,13 +131,29 @@ export function PriceHistoryChart({
                 x={padL - 6}
                 y={yy + 3}
                 textAnchor="end"
-                className="fill-zinc-500 text-[9px]"
+                className="fill-zinc-500 text-[10px]"
               >
                 {formatCompactAmount(Math.round(cents), currency)}
               </text>
             </g>
           );
         })}
+
+        {avgCostCents != null && avgCostCents > 0 && (
+          <g>
+            <line
+              x1={padL}
+              x2={w - padR}
+              y1={y(avgCostCents)}
+              y2={y(avgCostCents)}
+              className="stroke-sky-500 dark:stroke-sky-400"
+              strokeWidth={1}
+              strokeDasharray="4 3"
+            >
+              <title>{`Your average cost: ${formatAmount(avgCostCents, currency)}`}</title>
+            </line>
+          </g>
+        )}
 
         <path d={area} className={fill} stroke="none" />
         <path d={line} fill="none" className={stroke} strokeWidth={2} />
@@ -136,18 +174,75 @@ export function PriceHistoryChart({
           </circle>
         ))}
 
-        <text x={padL} y={h - 6} className="fill-zinc-500 text-[9px]">
-          {fmtDate(sorted[0].fetchedAt)}
+        {marks.map((m, i) => {
+          const pos = markPosition(m.at.getTime(), t0, t1);
+          const cx = padL + pos.frac * (w - padL - padR);
+          const cy = y(m.unitCents);
+          const r = m.qty >= 5 ? 6 : 4.5;
+          const buy = m.type === "buy";
+          // ▲ for a purchase, ▼ for a sale; an outline when the trade is outside the span of
+          // the prices and so sits at the edge of the chart instead of on its date.
+          const d = buy
+            ? `M ${cx} ${cy - r} L ${cx - r} ${cy + r * 0.8} L ${cx + r} ${cy + r * 0.8} Z`
+            : `M ${cx} ${cy + r} L ${cx - r} ${cy - r * 0.8} L ${cx + r} ${cy - r * 0.8} Z`;
+          const colour = buy
+            ? "stroke-sky-500 dark:stroke-sky-400"
+            : "stroke-amber-500 dark:stroke-amber-400";
+          const solid = buy
+            ? "fill-sky-500 dark:fill-sky-400"
+            : "fill-amber-500 dark:fill-amber-400";
+          const when = pos.outside
+            ? `${fmtDate(m.at)}${m.at.getUTCFullYear() !== t0Year ? `/${m.at.getUTCFullYear()}` : ""}, ${pos.outside === "before" ? "before" : "after"} the prices shown`
+            : fmtDate(m.at);
+          return (
+            <path
+              key={`m${i}`}
+              d={d}
+              className={`${colour} ${pos.outside ? "fill-white/70 dark:fill-zinc-950/70" : solid}`}
+              strokeWidth={pos.outside ? 1.5 : 1}
+            >
+              <title>{`${buy ? "Bought" : "Sold"} ${m.qty} × ${formatAmount(m.unitCents, currency)} · ${when}`}</title>
+            </path>
+          );
+        })}
+
+        <text x={padL} y={h - 6} className="fill-zinc-500 text-[10px]">
+          {fmtDate(new Date(t0))}
         </text>
         <text
           x={w - padR}
           y={h - 6}
           textAnchor="end"
-          className="fill-zinc-500 text-[9px]"
+          className="fill-zinc-500 text-[10px]"
         >
-          {fmtDate(sorted[sorted.length - 1].fetchedAt)}
+          {fmtDate(new Date(t1))}
         </text>
       </svg>
+      {(marks.length > 0 || (avgCostCents != null && avgCostCents > 0)) && (
+        <div className="text-[10px] text-zinc-500 mt-1 flex flex-wrap gap-x-3 gap-y-0.5">
+          {marks.some((m) => m.type === "buy") && (
+            <span>
+              <span className="text-sky-500 dark:text-sky-400">▲</span> bought
+            </span>
+          )}
+          {marks.some((m) => m.type === "sell") && (
+            <span>
+              <span className="text-amber-500 dark:text-amber-400">▼</span> sold
+            </span>
+          )}
+          {anyOutside && (
+            <span>
+              <span className="text-zinc-500">△</span> outside the dates shown
+            </span>
+          )}
+          {avgCostCents != null && avgCostCents > 0 && (
+            <span className="tabular-nums">
+              <span className="text-sky-500 dark:text-sky-400">╌╌</span> your
+              average cost {formatAmount(avgCostCents, currency)}
+            </span>
+          )}
+        </div>
+      )}
       <div className="text-[10px] text-zinc-500 mt-1 tabular-nums">
         {bounds.count} snapshots · low {formatAmount(bounds.minCents, currency)}{" "}
         · high {formatAmount(bounds.maxCents, currency)}

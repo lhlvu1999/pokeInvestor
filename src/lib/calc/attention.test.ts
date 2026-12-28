@@ -173,7 +173,31 @@ describe("buildAttentionItems — signals", () => {
   });
 });
 
-describe("buildAttentionItems — watched cards at their buy target", () => {
+describe("buildAttentionItems — SNKRDUNK links that look wrong", () => {
+  it("warns, and links to the link screen", () => {
+    const [row] = buildAttentionItems(
+      base({ snkrdunkLinks: { count: 2, names: ["slab A", "slab B"] } }),
+    );
+    expect(row).toMatchObject({
+      key: "snkrdunk-links",
+      tone: "warn",
+      title: "2 slabs may be linked to the wrong SNKRDUNK card",
+      detail:
+        "slab A, slab B: the card number differs, so the price may be for another card",
+      href: "/items/snkrdunk",
+    });
+  });
+  it("uses the singular, and shows nothing for none", () => {
+    expect(
+      buildAttentionItems(base({ snkrdunkLinks: { count: 1, names: ["x"] } }))[0].title,
+    ).toBe("1 slab may be linked to the wrong SNKRDUNK card");
+    expect(
+      buildAttentionItems(base({ snkrdunkLinks: { count: 0, names: [] } })),
+    ).toEqual([]);
+  });
+});
+
+describe("buildAttentionItems — watched items at their buy target", () => {
   it("shows one good-news row linking to the watchlist", () => {
     const out = buildAttentionItems(
       base({ watchTargets: { count: 2, names: ["Charizard ex", "Umbreon VMAX"] } }),
@@ -182,7 +206,7 @@ describe("buildAttentionItems — watched cards at their buy target", () => {
     expect(out[0]).toMatchObject({
       key: "watch-targets",
       tone: "good",
-      title: "2 watched cards are at your buy target",
+      title: "2 watched items are at your buy target",
       detail: "Charizard ex, Umbreon VMAX",
       href: "/watchlist",
     });
@@ -192,7 +216,7 @@ describe("buildAttentionItems — watched cards at their buy target", () => {
     expect(
       buildAttentionItems(base({ watchTargets: { count: 1, names: ["X"] } }))[0]
         .title,
-    ).toBe("1 watched card is at your buy target");
+    ).toBe("1 watched item is at your buy target");
     expect(
       buildAttentionItems(base({ watchTargets: { count: 0, names: [] } })),
     ).toEqual([]);
@@ -222,6 +246,65 @@ describe("buildAttentionItems — ordering", () => {
       "sell",
       "watchlist",
     ]);
+  });
+});
+
+describe("buildAttentionItems — items with an old price", () => {
+  const old = { count: 3, names: ["Slashing Legends Tin", "Poke Ball Tin", "Oricorio slab"], worth: 5_460_000, oldestDays: 84 };
+  it("lists the items whose own price is old while the refresh runs", () => {
+    const row = buildAttentionItems(base({ oldPrices: old })).find((i) => i.key === "old-item-prices")!;
+    expect(row.title).toBe("3 held items have a price over a week old");
+    expect(row.detail).toBe(
+      "Slashing Legends Tin, Poke Ball Tin +1 more (oldest 84d) · $5460000 counted at those prices",
+    );
+    expect(row.href).toBe("/items?status=old-price");
+    expect(row.tone).toBe("info");
+  });
+  it("agrees in number for one item", () => {
+    const row = buildAttentionItems(
+      base({ oldPrices: { count: 1, names: ["Tin"], worth: 10, oldestDays: 9 } }),
+    ).find((i) => i.key === "old-item-prices")!;
+    expect(row.title).toBe("1 held item has a price over a week old");
+  });
+  it("says nothing when no item has an old price", () => {
+    expect(
+      buildAttentionItems(base({ oldPrices: { count: 0, names: [], worth: 0, oldestDays: 0 } })),
+    ).toEqual([]);
+    expect(buildAttentionItems(base())).toEqual([]);
+  });
+  it("is left to the 'prices last updated' row when every price is old", () => {
+    const out = buildAttentionItems(
+      base({ latestPriceAt: hoursAgo(STALE_PRICE_HOURS + 5), oldPrices: old }),
+    );
+    expect(out.map((i) => i.key)).toEqual(["stale-prices"]);
+  });
+  it("sits right after the stale-prices row and before the unpriced one", () => {
+    const out = buildAttentionItems(
+      base({
+        oldPrices: old,
+        unpriced: { count: 2, costDisplay: 5 },
+        sell: { count: 1, names: ["x"] },
+      }),
+    );
+    expect(out.map((i) => i.key)).toEqual(["old-item-prices", "unpriced", "sell"]);
+  });
+});
+
+describe("buildAttentionItems — creator feed gone quiet", () => {
+  const feed = { title: "No new creator videos read for 42 days", detail: "Newest video found Oct 19 · no sources are set up" };
+  it("says so, and points at the sources", () => {
+    const row = buildAttentionItems(base({ creatorFeed: feed })).find((i) => i.key === "creator-feed")!;
+    expect(row).toMatchObject({ tone: "info", title: feed.title, detail: feed.detail, href: "/sources", cta: "Open sources" });
+  });
+  it("is absent when the feed is fine, or was never used", () => {
+    expect(buildAttentionItems(base({ creatorFeed: null }))).toEqual([]);
+    expect(buildAttentionItems(base())).toEqual([]);
+  });
+  it("comes before the sell signals it explains", () => {
+    const out = buildAttentionItems(
+      base({ creatorFeed: feed, sell: { count: 2, names: ["a", "b"] } }),
+    );
+    expect(out.map((i) => i.key)).toEqual(["creator-feed", "sell"]);
   });
 });
 

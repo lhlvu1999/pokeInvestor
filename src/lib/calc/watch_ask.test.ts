@@ -2,9 +2,12 @@ import { describe, expect, it } from "vitest";
 import {
   ASK_MAX_AGE_DAYS,
   NO_ASK,
+  entryStanding,
+  followsOwnPrice,
   planAsk,
   standingText,
   summarizeWatchRun,
+  watchPriceOf,
   watchStanding,
   type AskState,
 } from "./watch_ask";
@@ -222,5 +225,65 @@ describe("summarizeWatchRun", () => {
       cooldown: 0,
       skippedForTime: 0,
     });
+  });
+});
+
+describe("watchPriceOf and entryStanding", () => {
+  const none = {
+    snkrdunkId: null,
+    askCents: null,
+    askCurrency: null,
+    askAt: null,
+    catalogProductId: null,
+    catalogMarketCents: null,
+    catalogDay: null,
+  };
+  const entry = (over = {}) => ({
+    ...none,
+    targetBuyPriceCents: 10_000,
+    currency: "USD",
+    ...over,
+  });
+
+  it("follows SNKRDUNK's ask for a card tracked there", () => {
+    const e = entry({ snkrdunkId: "1", askCents: 12_000, askCurrency: "USD", askAt: ago(HOUR) });
+    expect(watchPriceOf(e)).toEqual({ source: "snkrdunk", cents: 12_000, currency: "USD", at: ago(HOUR) });
+  });
+
+  it("follows TCGplayer's market price for a product followed in the catalogue", () => {
+    const e = entry({ catalogProductId: 9, catalogMarketCents: 6_805, catalogDay: ago(DAY) });
+    expect(watchPriceOf(e)).toEqual({ source: "catalogue", cents: 6_805, currency: "USD", at: ago(DAY) });
+  });
+
+  it("has no price until one is read, and none for an entry that follows neither", () => {
+    expect(watchPriceOf(entry({ snkrdunkId: "1" }))).toBeNull();
+    expect(watchPriceOf(entry({ catalogProductId: 9 }))).toBeNull();
+    expect(watchPriceOf(entry({ catalogProductId: 9, catalogMarketCents: 0, catalogDay: ago(DAY) }))).toBeNull();
+    expect(watchPriceOf(entry())).toBeNull();
+    expect(followsOwnPrice(entry())).toBe(false);
+    expect(followsOwnPrice(entry({ catalogProductId: 9 }))).toBe(true);
+  });
+
+  it("judges a catalogue price against the target like any other", () => {
+    const at = (cents: number, day = ago(DAY)) =>
+      entryStanding(entry({ catalogProductId: 9, catalogMarketCents: cents, catalogDay: day }), NOW);
+    expect(at(8_000)?.state).toBe("reached");
+    expect(at(12_000)?.state).toBe("above");
+    // The catalogue not updating for days says nothing about today.
+    expect(at(8_000, ago((ASK_MAX_AGE_DAYS + 1) * DAY))?.state).toBe("stale");
+  });
+
+  it("is null for an entry judged through an item, and 'no ask' before a price arrives", () => {
+    expect(entryStanding(entry(), NOW)).toBeNull();
+    expect(entryStanding(entry({ catalogProductId: 9 }), NOW)?.state).toBe("no_ask");
+    expect(entryStanding(entry({ catalogProductId: 9, targetBuyPriceCents: null, catalogMarketCents: 5_000, catalogDay: ago(DAY) }), NOW)?.state).toBe("no_target");
+  });
+
+  it("prefers SNKRDUNK when an entry somehow has both", () => {
+    const e = entry({
+      snkrdunkId: "1", askCents: 5_000, askCurrency: "USD", askAt: ago(HOUR),
+      catalogProductId: 9, catalogMarketCents: 20_000, catalogDay: ago(DAY),
+    });
+    expect(watchPriceOf(e)?.source).toBe("snkrdunk");
   });
 });

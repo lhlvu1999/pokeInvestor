@@ -68,6 +68,12 @@ export const items = pgTable(
     snkrdunkId: text("snkrdunk_id"),
     snkrdunkGrade: text("snkrdunk_grade"),
     /**
+     * The linked card's title as SNKRDUNK's page prints it, kept from the last read so
+     * the link can be checked against the item (a wrong link means a wrong price). Null
+     * until read, and cleared when the link changes. See `lib/calc/snkrdunk_audit.ts`.
+     */
+    snkrdunkTitle: text("snkrdunk_title"),
+    /**
      * The last sale price of this slab on SNKRDUNK, typed in from its (login-only)
      * Trading History, with its currency and the sale date. `snkrdunkPriceBasis`
      * says which number values the slab: "ask" (the lowest ask, the default) or
@@ -77,6 +83,28 @@ export const items = pgTable(
     snkrdunkSoldCurrency: varchar("snkrdunk_sold_currency", { length: 3 }),
     snkrdunkSoldOn: date("snkrdunk_sold_on", { mode: "string" }),
     snkrdunkPriceBasis: text("snkrdunk_price_basis"),
+    /**
+     * The PSA certificate number of this slab (digits), kept so the item can link to
+     * PSA's verification page and so the same slab is not added twice by mistake. Set
+     * by the PSA cert lookup when adding a slab; null for everything else.
+     */
+    psaCert: text("psa_cert"),
+    /**
+     * PSA's population for this slab's card at its grade, as of `psaPopAt`: how many
+     * copies PSA has graded at the same grade, and at a higher one. Set when the
+     * certificate is looked up or checked, and re-read on request. Null = not read.
+     */
+    psaPopTotal: integer("psa_pop_total"),
+    psaPopHigher: integer("psa_pop_higher"),
+    psaPopAt: timestamp("psa_pop_at", { withTimezone: true }),
+    /**
+     * Why the last price refresh did not give this item a price (eBay found too few
+     * listings, an error, a low-confidence estimate it did not keep), and when it tried.
+     * It only means something while no price has been stored since that time (see
+     * `calc/price_problem.ts`), so a later price makes it moot without anything clearing it.
+     */
+    priceProblem: text("price_problem"),
+    priceProblemAt: timestamp("price_problem_at", { withTimezone: true }),
     /**
      * The catalogue product this item is (TCGplayer product id), set from the
      * Catalogue → Link items screen. Null = not linked yet. Only sealed
@@ -161,6 +189,9 @@ export const items = pgTable(
   (t) => [
     index("items_tags_idx").using("gin", t.tags),
     index("items_aliases_idx").using("gin", t.aliases),
+    index("items_psa_cert_idx")
+      .on(t.psaCert)
+      .where(sql`${t.psaCert} IS NOT NULL`),
   ],
 );
 
@@ -322,6 +353,48 @@ export const priceHolds = pgTable(
       .on(t.itemId, t.source)
       .where(sql`${t.status} = 'pending'`),
     index("price_holds_status_idx").on(t.status),
+  ],
+);
+
+/**
+ * A US asking price looked up only to be compared with a slab's SNKRDUNK ask (the
+ * Japan vs US view). Kept apart from `market_prices` on purpose: a slab linked to
+ * SNKRDUNK is valued from SNKRDUNK, and a price stored here never feeds a valuation.
+ * One row per item (or watched card) and source, replaced by each lookup.
+ */
+export const priceComparisons = pgTable(
+  "price_comparisons",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    /**
+     * Whose price this is: an item (a slab linked to SNKRDUNK) or a watchlist entry (a
+     * card only being watched). Exactly one of `itemId` and `watchId` is set.
+     */
+    itemId: uuid("item_id").references(() => items.id, { onDelete: "cascade" }),
+    watchId: uuid("watch_id").references(() => watchlistItems.id, {
+      onDelete: "cascade",
+    }),
+    /** Where the price comes from; "ebay" for now. */
+    source: text("source").notNull(),
+    /** The price in the item's own currency, converted when it was read. */
+    priceCents: bigint("price_cents", { mode: "number" }).notNull(),
+    currency: varchar("currency", { length: 3 }).notNull(),
+    /** The price as the source gave it, before conversion. */
+    rawCents: bigint("raw_cents", { mode: "number" }).notNull(),
+    rawCurrency: varchar("raw_currency", { length: 3 }).notNull(),
+    /** How much to trust that the listings are this card ("high" | "medium" | "low"). */
+    confidence: text("confidence").notNull(),
+    sampleSize: integer("sample_size").notNull(),
+    totalMatching: integer("total_matching").notNull(),
+    /** The search that was run, so a bad match can be spotted and fixed. */
+    query: text("query").notNull(),
+    fetchedAt: timestamp("fetched_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (t) => [
+    uniqueIndex("price_comparisons_item_source_uniq").on(t.itemId, t.source),
+    uniqueIndex("price_comparisons_watch_source_uniq").on(t.watchId, t.source),
   ],
 );
 
@@ -791,6 +864,16 @@ export const watchlistItems = pgTable(
     /** Set when the pipeline sent that alert; it fires once per product,
      * because a product only ever gets older. */
     stageAlertedAt: timestamp("stage_alerted_at", { withTimezone: true }),
+
+    /**
+     * Watch a sealed product you do not own by its catalogue entry: its TCGplayer market
+     * price (US dollars) comes from the daily catalogue sync, so it needs no item. The
+     * target is then in US dollars too. Also lets the "usual low" alert work without an
+     * item. Not combined with SNKRDUNK tracking: an entry has one price source.
+     */
+    catalogProductId: bigint("catalog_product_id", {
+      mode: "number",
+    }).references(() => catalogProducts.productId, { onDelete: "set null" }),
 
     /**
      * Track a card you do not own on SNKRDUNK: its product id and grade (see

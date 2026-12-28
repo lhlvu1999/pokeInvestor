@@ -1,3 +1,4 @@
+import { psaConfigured } from "@/lib/psa";
 import { NewItemForm } from "./NewItemForm";
 
 export default async function NewItemPage({
@@ -12,7 +13,7 @@ export default async function NewItemPage({
   return (
     <div className="flex flex-col gap-6 max-w-xl">
       <h1 className="text-2xl font-semibold">New item</h1>
-      <NewItemForm returnTo={returnTo} />
+      <NewItemForm returnTo={returnTo} psaEnabled={psaConfigured()} />
     </div>
   );
 }

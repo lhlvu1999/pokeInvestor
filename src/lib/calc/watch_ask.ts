@@ -211,3 +211,76 @@ export function summarizeWatchRun(run: {
     skippedForTime: run.skippedForTime,
   };
 }
+
+/* ------------------------------------------------------------------ */
+/* Where a watched card or product gets its price                      */
+/* ------------------------------------------------------------------ */
+
+/** The fields of a watchlist entry that say where its own price comes from. */
+export type WatchPriceFields = {
+  /** Tracked on SNKRDUNK: the price is the ask kept on the entry. */
+  snkrdunkId: string | null;
+  askCents: number | null;
+  askCurrency: string | null;
+  askAt: Date | null;
+  /** Followed in the catalogue: the price is TCGplayer's market price, kept daily. */
+  catalogProductId: number | null;
+  catalogMarketCents: number | null;
+  /** The day that catalogue price is for. */
+  catalogDay: Date | null;
+};
+
+export type WatchPrice = {
+  source: "snkrdunk" | "catalogue";
+  cents: number;
+  currency: string;
+  at: Date;
+};
+
+/**
+ * The price an entry follows by itself (not through an item): SNKRDUNK's ask for a card
+ * tracked there, else TCGplayer's market price for a product followed in the catalogue.
+ * Null when it follows neither, or has no price yet. Both are in US dollars.
+ */
+export function watchPriceOf(e: WatchPriceFields): WatchPrice | null {
+  if (e.snkrdunkId != null) {
+    return e.askCents != null && e.askCurrency != null && e.askAt != null
+      ? { source: "snkrdunk", cents: e.askCents, currency: e.askCurrency, at: e.askAt }
+      : null;
+  }
+  if (e.catalogProductId != null) {
+    return e.catalogMarketCents != null && e.catalogMarketCents > 0 && e.catalogDay != null
+      ? {
+          source: "catalogue",
+          cents: e.catalogMarketCents,
+          currency: ASK_CURRENCY,
+          at: e.catalogDay,
+        }
+      : null;
+  }
+  return null;
+}
+
+/** True when the entry follows a price of its own (SNKRDUNK or the catalogue). */
+export const followsOwnPrice = (e: Pick<WatchPriceFields, "snkrdunkId" | "catalogProductId">) =>
+  e.snkrdunkId != null || e.catalogProductId != null;
+
+/**
+ * Where an entry's own price stands against its buy target, or null when it follows no
+ * price of its own (an entry linked to an item is judged elsewhere).
+ */
+export function entryStanding(
+  e: WatchPriceFields & { targetBuyPriceCents: number | null; currency: string },
+  now: Date,
+): Standing | null {
+  if (!followsOwnPrice(e)) return null;
+  const price = watchPriceOf(e);
+  return watchStanding({
+    targetCents: e.targetBuyPriceCents,
+    targetCurrency: e.currency,
+    askCents: price?.cents ?? null,
+    askCurrency: price?.currency ?? null,
+    askAt: price?.at ?? null,
+    now,
+  });
+}

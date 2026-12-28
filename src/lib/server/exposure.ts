@@ -8,17 +8,15 @@ import { db } from "@/db/client";
 import { benchmarkLabel, chooseBenchmark } from "@/lib/calc/benchmark";
 import {
   concentration,
+  productLabel,
   sliceBy,
   type Concentration,
   type Holding,
   type Slice,
 } from "@/lib/calc/exposure";
 import type { IndexPoint } from "@/lib/calc/market_index";
-import {
-  SEALED_TYPE_LABELS,
-  sealedType,
-  type SealedType,
-} from "@/lib/calc/sealed_type";
+import { productKind } from "@/lib/calc/product_kind";
+import { sealedType, type SealedType } from "@/lib/calc/sealed_type";
 import { mixIndex, worstWindow, type Window } from "@/lib/calc/stress";
 import type { CurrencyCode } from "@/lib/currency";
 import { getMarketIndexes } from "@/lib/server/catalog_insights";
@@ -108,12 +106,16 @@ export async function getExposure(
         ? (metas.get(Number(it.item.catalogProductId)) ?? null)
         : null;
     const kind = meta ? (sealedType(meta.name) ?? "other") : "unlinked";
+    const product = meta ? productKind(meta.name) : "unlinked";
     holdings.push({
       itemId: it.item.id,
       name: it.item.name,
+      units: it.valuation.quantity,
+      cost: conv.inventoryCost,
       value: conv.hasPrice ? conv.marketValue : conv.inventoryCost,
       atCost: !conv.hasPrice,
       kind,
+      product,
       language: meta ? (meta.language === "ja" ? "ja" : "en") : null,
       setId: meta ? Number(meta.group_id) : null,
       setName: meta?.set_name ?? null,
@@ -126,13 +128,8 @@ export async function getExposure(
     .reduce((a, h) => a + Math.max(0, h.value), 0);
 
   const byKind = sliceBy(holdings, (h) => ({
-    key: h.kind,
-    label:
-      h.kind === "unlinked"
-        ? "Not linked to the catalogue"
-        : h.kind === "other"
-          ? "Other sealed (tins, collections, blisters)"
-          : SEALED_TYPE_LABELS[h.kind as SealedType],
+    key: h.product,
+    label: productLabel(h.product),
   }));
   const byLanguage = sliceBy(holdings, (h) => ({
     key: h.language ?? "unknown",
@@ -161,7 +158,9 @@ export async function getExposure(
     if (!(h.value > 0)) continue;
     const bench = chooseBenchmark(
       "match",
-      h.kind === "other" || h.kind === "unlinked" ? null : (h.kind as SealedType),
+      h.kind === "other" || h.kind === "unlinked"
+        ? null
+        : (h.kind as SealedType),
       h.language,
       (m, l) => seriesBy.has(`${m}:${l}`),
     );

@@ -27,8 +27,12 @@ items
   note text, source_url text, pricecharting_id text, tags text[],
   aliases text[], created_at timestamptz,
   snkrdunk_id text null, snkrdunk_grade text null,  -- SNKRDUNK product + grade ('psa_10'): when set, priced from its lowest ask
+  snkrdunk_title text null,  -- the linked card's title on SNKRDUNK, kept to check the link against the item
   snkrdunk_sold_cents bigint null, snkrdunk_sold_currency varchar(3) null, snkrdunk_sold_on date null,  -- last sale typed in by the person
   snkrdunk_price_basis text null,  -- 'ask' (default) | 'sold': which number values the slab
+  psa_cert text null,  -- PSA certificate number (digits) of a graded slab, set by the cert lookup
+  psa_pop_total integer null, psa_pop_higher integer null, psa_pop_at timestamptz null,  -- PSA population at this slab's grade (graded at the same grade / at a higher grade) and when it was read
+  price_problem text null, price_problem_at timestamptz null,  -- why the last price refresh did not price this item, and when; only current if no price was stored after that time
   catalog_product_id bigint null → catalog_products (linked sealed product),
   catalog_link_skipped bool (true = deliberately not in the catalogue),
   catalog_link_source text null ('auto' = linked by the daily sync, 'manual', 'declined'),
@@ -65,6 +69,16 @@ price_holds
   status text ('pending' | 'approved' | 'rejected' | 'confirmed' | 'dismissed'), resolved_at timestamptz
   -- Automated prices NOT used for valuation because they moved by 1.5x or more from the
   -- last price from the same source. 'pending' ones wait for a decision.
+
+price_comparisons
+  id uuid, item_id uuid null → items, watch_id uuid null → watchlist_items (exactly one of the two is set),
+  source text ('ebay'),
+  price_cents bigint, currency varchar(3),  -- the US asking price in the item's currency
+  raw_cents bigint, raw_currency varchar(3),  -- as eBay gave it (USD)
+  confidence text ('high' | 'medium' | 'low'), sample_size integer, total_matching integer,
+  query text, fetched_at timestamptz
+  -- A US asking price looked up only to compare with a slab's SNKRDUNK ask (the Japan vs
+  -- US view). NOT a valuation: it is never in market_prices. One row per item and source.
 
 catalog_sets
   group_id bigint PK, category_id integer (3 English, 85 Japanese),
@@ -139,6 +153,7 @@ watchlist_items
   target_alerted_at timestamptz null,  -- set when the daily check alerted that the linked item's price reached the target; cleared if it rises back above
   stage_alert boolean,  -- opt-in: alert when the product reaches the age earlier launches of its kind typically bottomed
   stage_alerted_at timestamptz null,  -- set when that alert was sent (once per product)
+  catalog_product_id bigint null → catalog_products,  -- a sealed product you do NOT own, watched by its daily TCGplayer price (target is then in USD)
   snkrdunk_id text null, snkrdunk_grade text null, snkrdunk_title text null,  -- a card you do NOT own, tracked on SNKRDUNK (target is then in USD)
   ask_cents integer null, ask_currency varchar(3) null, ask_at timestamptz null,  -- its lowest ask at the last good reading
   ask_low_cents integer null, ask_low_at timestamptz null,  -- lowest ask seen since tracking began

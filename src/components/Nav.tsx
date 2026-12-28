@@ -94,9 +94,24 @@ const SECTIONS: Section[] = [
         description: "How much of your result is you and how much is the market",
       },
       {
+        href: "/analytics/buying",
+        label: "Buying",
+        description: "What you paid against the market price on the day, where in its range, and what came next",
+      },
+      {
+        href: "/analytics/selling",
+        label: "Selling",
+        description: "Where in its range the price stood when you sold, and what it did next",
+      },
+      {
         href: "/analytics/realizable",
         label: "Realizable",
         description: "What your stock would probably bring in, going by how your sales compared with prices",
+      },
+      {
+        href: "/analytics/jp-us",
+        label: "Japan vs US",
+        description: "Where a slab's SNKRDUNK ask and its US asking price differ",
       },
       {
         href: "/analytics/exposure",

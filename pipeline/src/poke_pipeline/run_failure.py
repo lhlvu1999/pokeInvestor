@@ -16,8 +16,7 @@ import logging
 import os
 from collections.abc import Callable
 
-import httpx
-
+from poke_pipeline.webhook import post_text
 from poke_pipeline.webhook_batches import MAX_MESSAGE_CHARS, trim_name
 
 log = logging.getLogger(__name__)
@@ -85,14 +84,7 @@ def build_message(
 
 
 def _post(webhook_url: str, text: str) -> bool:
-    try:
-        with httpx.Client(timeout=10.0) as client:
-            r = client.post(webhook_url, json={"text": text, "content": text})
-            r.raise_for_status()
-        return True
-    except Exception as e:
-        log.warning("notify-failure: webhook POST failed: %s", e)
-        return False
+    return post_text(webhook_url, text, who="notify-failure")
 
 
 def notify(

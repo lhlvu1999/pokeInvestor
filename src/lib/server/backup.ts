@@ -33,24 +33,41 @@ async function dbColumns(sql: Sql, table: string): Promise<string[]> {
   return rows.map((r) => r.column_name);
 }
 
-/** Everything in the backup list as one object, ready to be written as JSON. */
-export async function exportBackup(now = new Date()): Promise<Backup> {
-  const tables: Record<string, Row[]> = {};
-  for (const t of BACKUP_TABLES) {
-    const where =
-      t.name === "app_settings"
-        ? `WHERE key NOT IN (${EXCLUDED_SETTING_KEYS.map((k) => `'${k}'`).join(", ")})`
-        : "";
-    const order = t.pk.map(q).join(", ");
-    const [row] = await pgClient.unsafe<{ rows: Row[] }[]>(
-      `SELECT COALESCE(jsonb_agg(to_jsonb(t) ORDER BY ${order}), '[]'::jsonb) AS rows
-         FROM ${q(t.name)} t ${where}`,
-    );
-    tables[t.name] = row.rows;
-  }
+/** Remember that a backup was made at `now`: what the dashboard's "last backup" reads. */
+export async function markBackupDone(now: Date): Promise<void> {
   await pgClient`
     INSERT INTO app_settings (key, value) VALUES (${LAST_BACKUP_KEY}, ${now.toISOString()})
     ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`;
+}
+
+/**
+ * Everything in the backup list as one object, ready to be written as JSON. By default it
+ * also records that a backup was made (the download counts as one). A caller that writes
+ * the file itself passes `stamp: false` and calls `markBackupDone` once the file is safe.
+ */
+export async function exportBackup(
+  now = new Date(),
+  opts: { stamp?: boolean } = {},
+): Promise<Backup> {
+  // One read-only snapshot for every table. Without it a purchase added while the tables
+  // are being read one by one could land in the file without its item, and that file
+  // would then fail its foreign key when restored.
+  const tables: Record<string, Row[]> = {};
+  await pgClient.begin("isolation level repeatable read read only", async (tx) => {
+    for (const t of BACKUP_TABLES) {
+      const where =
+        t.name === "app_settings"
+          ? `WHERE key NOT IN (${EXCLUDED_SETTING_KEYS.map((k) => `'${k}'`).join(", ")})`
+          : "";
+      const order = t.pk.map(q).join(", ");
+      const [row] = await tx.unsafe<{ rows: Row[] }[]>(
+        `SELECT COALESCE(jsonb_agg(to_jsonb(t) ORDER BY ${order}), '[]'::jsonb) AS rows
+           FROM ${q(t.name)} t ${where}`,
+      );
+      tables[t.name] = row.rows;
+    }
+  });
+  if (opts.stamp !== false) await markBackupDone(now);
   return {
     format: BACKUP_FORMAT,
     version: BACKUP_VERSION,

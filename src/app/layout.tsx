@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import Link from "next/link";
 import { GlobalSearch } from "@/components/GlobalSearch";
@@ -9,6 +9,13 @@ import { ThemeToggle } from "@/components/ThemeToggle";
 import { HideOnLogin } from "@/components/HideOnLogin";
 import { SignOutButton } from "@/components/SignOutButton";
 import { THEME_INIT_SCRIPT } from "@/lib/theme";
+import {
+  APP_NAME,
+  SHORT_NAME,
+  THEME_DARK,
+  THEME_LIGHT,
+  iconPath,
+} from "@/lib/calc/pwa";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -22,8 +29,22 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Poke Investor",
+  title: APP_NAME,
   description: "Simple profit tracker for Pokemon card inventory",
+  // Added to a phone's home screen it opens as its own window, with its own icon.
+  appleWebApp: { capable: true, title: SHORT_NAME, statusBarStyle: "default" },
+  icons: {
+    icon: [{ url: iconPath("192"), sizes: "192x192", type: "image/png" }],
+    apple: [{ url: iconPath("180"), sizes: "180x180", type: "image/png" }],
+  },
+};
+
+// The browser's own chrome (address bar, status bar) takes the app's colour.
+export const viewport: Viewport = {
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: THEME_LIGHT },
+    { media: "(prefers-color-scheme: dark)", color: THEME_DARK },
+  ],
 };
 
 export default function RootLayout({

@@ -15,7 +15,11 @@ import { CurrencyPicker } from "@/components/CurrencyPicker";
 import { DEFAULT_TRANSACTION_CURRENCY } from "@/lib/currency";
 import { useToast } from "@/components/Toast";
 import { DEFAULT_SNKRDUNK_GRADE } from "@/lib/calc/snkrdunk";
-import { SnkrdunkCardPicker } from "./SnkrdunkCardPicker";
+import { SnkrdunkCardPicker } from "@/components/SnkrdunkCardPicker";
+import type { CatalogHit } from "@/lib/server/catalog_search";
+import { suggestTargets } from "@/lib/calc/target_suggest";
+import { CatalogProductPicker } from "./CatalogProductPicker";
+import { TargetSuggestions } from "./TargetSuggestions";
 
 export type ExistingItem = { id: string; name: string };
 
@@ -40,6 +44,11 @@ export function AddWatchlistForm({
   const [note, setNote] = useState("");
   const [stageAlert, setStageAlert] = useState(false);
   const [track, setTrack] = useState(false);
+  // Follow a sealed product's TCGplayer price from the catalogue (the other price source).
+  const [follow, setFollow] = useState(false);
+  const [catalogChosen, setCatalogChosen] = useState<CatalogHit | null>(null);
+  // Both are priced in US dollars, so the target and its currency follow suit.
+  const usd = track || follow;
   const [snkLink, setSnkLink] = useState("");
   const [snkGrade, setSnkGrade] = useState<string>(DEFAULT_SNKRDUNK_GRADE);
   const [error, setError] = useState<string | null>(null);
@@ -68,6 +77,10 @@ export function AddWatchlistForm({
       setError("Pick a SNKRDUNK card, or paste its page address.");
       return;
     }
+    if (follow && !catalogChosen) {
+      setError("Pick the sealed product from the catalogue.");
+      return;
+    }
     startTransition(async () => {
       const res = await addWatchlistItem({
         name,
@@ -77,6 +90,7 @@ export function AddWatchlistForm({
         note,
         stageAlert: stageAlert && itemId != null,
         snkrdunk: track ? { ref: snkLink, grade: snkGrade } : undefined,
+        catalogProductId: follow ? catalogChosen?.productId : undefined,
       });
       if (!res.ok) {
         setError(res.error);
@@ -94,6 +108,8 @@ export function AddWatchlistForm({
       setNote("");
       setStageAlert(false);
       setTrack(false);
+      setFollow(false);
+      setCatalogChosen(null);
       setSnkLink("");
       setSnkGrade(DEFAULT_SNKRDUNK_GRADE);
       router.refresh();
@@ -181,7 +197,10 @@ export function AddWatchlistForm({
           <input
             type="checkbox"
             checked={track}
-            onChange={(e) => setTrack(e.target.checked)}
+            onChange={(e) => {
+              setTrack(e.target.checked);
+              if (e.target.checked) setFollow(false); // one price source per entry
+            }}
             className="mt-0.5 h-3.5 w-3.5"
           />
           <span>
@@ -210,10 +229,47 @@ export function AddWatchlistForm({
         )}
       </div>
 
+      <div>
+        <label className="flex items-start gap-2 text-xs cursor-pointer">
+          <input
+            type="checkbox"
+            checked={follow}
+            onChange={(e) => {
+              setFollow(e.target.checked);
+              if (e.target.checked) setTrack(false); // one price source per entry
+            }}
+            className="mt-0.5 h-3.5 w-3.5"
+          />
+          <span>
+            Follow its TCGplayer price
+            <span className="block text-[11px] text-zinc-500">
+              For a sealed product you don&apos;t own yet. Its TCGplayer market
+              price comes from the daily catalogue sync and you&apos;re told
+              when it reaches your target. Prices there are in US dollars.
+            </span>
+          </span>
+        </label>
+        {follow && (
+          <div className="mt-2">
+            <CatalogProductPicker
+              initialQuery={name}
+              chosen={catalogChosen}
+              onChoose={(hit) => {
+                setCatalogChosen(hit);
+                if (hit && !name.trim()) setName(hit.name);
+              }}
+              label="catalogue product for this watch entry"
+            />
+          </div>
+        )}
+      </div>
+
       <div className="grid grid-cols-2 gap-3">
         <div className="min-w-0">
           <label className="text-[11px] uppercase tracking-wider text-zinc-500">
-            {track ? "Target buy price, US$ (optional)" : "Target buy price (optional)"}
+            {usd
+              ? "Target buy price, US$ (optional)"
+              : "Target buy price (optional)"}
           </label>
           <input
             type="text"
@@ -231,7 +287,7 @@ export function AddWatchlistForm({
           <label className="text-[11px] uppercase tracking-wider text-zinc-500">
             Currency
           </label>
-          {track ? (
+          {usd ? (
             <div className="mt-1 h-10 px-3 rounded border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 text-sm flex items-center text-zinc-500">
               US dollars
             </div>
@@ -248,6 +304,15 @@ export function AddWatchlistForm({
           )}
         </div>
       </div>
+      {follow && catalogChosen?.marketUsdCents != null && (
+        <TargetSuggestions
+          suggestions={suggestTargets({
+            marketCents: catalogChosen.marketUsdCents,
+          })}
+          value={targetPrice}
+          onPick={setTargetPrice}
+        />
+      )}
 
       <div>
         <label className="text-[11px] uppercase tracking-wider text-zinc-500">

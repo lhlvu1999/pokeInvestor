@@ -18,17 +18,25 @@ const PAGES = [
   "/items",
   "/items/new",
   "/items/tags",
+  "/items/held-prices",
+  "/items/snkrdunk",
+  "/items/psa-certs",
   "/watchlist",
   "/offer",
   "/share",
   "/history",
   "/import",
   "/transactions/new",
+  "/transactions/bundle",
   "/analytics",
   "/analytics/returns",
   "/analytics/vs-market",
   "/analytics/exposure",
   "/analytics/slabs",
+  "/analytics/jp-us",
+  "/analytics/buying",
+  "/analytics/selling",
+  "/analytics/realizable",
   "/analytics/annual",
   "/analytics/stock",
   "/catalog",
@@ -45,6 +53,12 @@ const PAGES = [
   "/admin",
 ];
 const DOWNLOADS = [
+  // What a phone reads to put the app on its home screen (public, even with a login).
+  "/manifest.webmanifest",
+  "/pwa-icon/180",
+  "/pwa-icon/192",
+  "/pwa-icon/512",
+  "/pwa-icon/maskable",
   "/api/export/transactions",
   "/api/export/sales",
   "/api/export/stock?date=" + new Date().toISOString().slice(0, 10),
@@ -55,6 +69,7 @@ const REFUSED: [string, number][] = [
   ["/api/export/stock?date=bad", 400],
   ["/api/items/not-a-uuid/image", 400],
   ["/api/cron/refresh-prices", 405], // exists, POST only (a POST needs the token)
+  ["/pwa-icon/256", 404], // only the sizes it makes
 ];
 
 let cookie = "";
@@ -114,7 +129,11 @@ async function main() {
   if (item) {
     await check(`/items/${item}`);
     await check(`/transactions/new?itemId=${item}`);
+    await check(`/transactions/new?itemId=${item}&type=sell`);
   } else console.log("skip  no items to open");
+  // A slab linked to SNKRDUNK has more on its page (slab checks, PSA, grade prices).
+  const slab = /href="\/items\/([0-9a-f-]{36})"[^>]*>[^<]*slab[^<]*</i.exec(items)?.[1];
+  if (slab && slab !== item) await check(`/items/${slab}`);
   const catalog = (await get("/catalog")).text;
   const set = /href="\/catalog\/sets\/(\d+)"/.exec(catalog)?.[1];
   if (set) await check(`/catalog/sets/${set}`);

@@ -1,6 +1,7 @@
 "use server";
 
-import { revalidatePath } from "next/cache";
+// The same call, but harmless in a script: price refreshes also run from the command line.
+import { revalidatePath } from "./revalidate";
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db/client";
@@ -18,11 +19,13 @@ import {
 } from "@/lib/currency";
 import { fetchProduct, pickBestPriceCents } from "@/lib/pricecharting";
 import { fetchEbayEstimate } from "@/lib/ebay";
+import { problemUpdate } from "@/lib/calc/price_problem";
 import { fetchQuote, SnkrdunkError } from "@/lib/snkrdunk";
 import {
   DEFAULT_SNKRDUNK_GRADE,
   isSnkrdunkBasis,
   isSnkrdunkGrade,
+  isValuedAtSale,
   parseProductRef,
   parseSoldOn,
   type SnkrdunkGradeKey,
@@ -401,7 +404,10 @@ async function toTrackingCurrency(
   itemId: string,
   minor: number,
   from: CurrencyCode,
-): Promise<{ ok: true; currency: CurrencyCode; minor: number } | { ok: false; error: string }> {
+): Promise<
+  | { ok: true; currency: CurrencyCode; minor: number }
+  | { ok: false; error: string }
+> {
   const [tx] = await db
     .select({ currency: transactions.currency })
     .from(transactions)
@@ -411,11 +417,17 @@ async function toTrackingCurrency(
   if (target === from) return { ok: true, currency: target, minor };
   try {
     const { rate } = await getRate(from, target);
-    return { ok: true, currency: target, minor: convertMinor(minor, from, target, rate) };
+    return {
+      ok: true,
+      currency: target,
+      minor: convertMinor(minor, from, target, rate),
+    };
   } catch (err) {
     return {
       ok: false,
-      error: "FX conversion failed: " + (err instanceof Error ? err.message : String(err)),
+      error:
+        "FX conversion failed: " +
+        (err instanceof Error ? err.message : String(err)),
     };
   }
 }
@@ -432,18 +444,35 @@ export async function setSnkrdunkLink(
 ): Promise<ActionResult<null>> {
   const text = input.trim();
   if (text === "") {
-    await db.update(items).set({ snkrdunkId: null, snkrdunkGrade: null }).where(eq(items.id, itemId));
+    await db
+      .update(items)
+      .set({ snkrdunkId: null, snkrdunkGrade: null, snkrdunkTitle: null })
+      .where(eq(items.id, itemId));
   } else {
     const id = parseProductRef(text);
     if (!id) {
       return {
         ok: false,
-        error: "Paste the SNKRDUNK card page address (…/trading-cards/12345) or just its number.",
+        error:
+          "Paste the SNKRDUNK card page address (…/trading-cards/12345) or just its number.",
       };
     }
     const g = grade === "" ? DEFAULT_SNKRDUNK_GRADE : grade;
     if (!isSnkrdunkGrade(g)) return { ok: false, error: "Unknown grade." };
-    await db.update(items).set({ snkrdunkId: id, snkrdunkGrade: g }).where(eq(items.id, itemId));
+    const [before] = await db
+      .select({ snkrdunkId: items.snkrdunkId })
+      .from(items)
+      .where(eq(items.id, itemId))
+      .limit(1);
+    await db
+      .update(items)
+      .set({
+        snkrdunkId: id,
+        snkrdunkGrade: g,
+        // A different card has a different title: forget the old one until it is read.
+        ...(before?.snkrdunkId === id ? {} : { snkrdunkTitle: null }),
+      })
+      .where(eq(items.id, itemId));
   }
   revalidatePath(`/items/${itemId}`);
   revalidatePath("/items");
@@ -459,9 +488,14 @@ export async function setSnkrdunkLink(
 export async function refreshPriceFromSnkrdunk(
   itemId: string,
 ): Promise<ActionResult<SnkrdunkRefreshResult>> {
-  const [item] = await db.select().from(items).where(eq(items.id, itemId)).limit(1);
+  const [item] = await db
+    .select()
+    .from(items)
+    .where(eq(items.id, itemId))
+    .limit(1);
   if (!item) return { ok: false, error: "Item not found" };
-  if (!item.snkrdunkId) return { ok: false, error: "No SNKRDUNK link set for this item." };
+  if (!item.snkrdunkId)
+    return { ok: false, error: "No SNKRDUNK link set for this item." };
   const grade = isSnkrdunkGrade(item.snkrdunkGrade ?? "")
     ? (item.snkrdunkGrade as SnkrdunkGradeKey)
     : DEFAULT_SNKRDUNK_GRADE;
@@ -472,18 +506,30 @@ export async function refreshPriceFromSnkrdunk(
   } catch (err) {
     return {
       ok: false,
-      error: err instanceof SnkrdunkError ? err.message : "SNKRDUNK fetch failed",
+      error:
+        err instanceof SnkrdunkError ? err.message : "SNKRDUNK fetch failed",
     };
+  }
+  // The page's title is kept whether or not it had a price: it is how the link is checked.
+  if (quote.title && quote.title !== item.snkrdunkTitle) {
+    await db
+      .update(items)
+      .set({ snkrdunkTitle: quote.title })
+      .where(eq(items.id, itemId));
   }
   if (!quote.ok) return { ok: false, error: quote.message };
 
-  const converted = await toTrackingCurrency(itemId, quote.minor, quote.currency);
+  const converted = await toTrackingCurrency(
+    itemId,
+    quote.minor,
+    quote.currency,
+  );
   if (!converted.ok) return { ok: false, error: converted.error };
   const targetCurrency = converted.currency;
   const priceInTarget = converted.minor;
 
   // A slab valued at your last sale keeps that price: the ask is shown, not stored.
-  const valuedAtSale = item.snkrdunkPriceBasis === "sold" && item.snkrdunkSoldCents != null;
+  const valuedAtSale = isValuedAtSale(item);
   let held: HeldPrice | null = null;
   if (!valuedAtSale) {
     held = (
@@ -526,27 +572,38 @@ export async function setSnkrdunkSale(
   itemId: string,
   input: { price: string; currency: string; soldOn: string; basis: string },
 ): Promise<ActionResult<{ priced: boolean; note?: string }>> {
-  const [item] = await db.select().from(items).where(eq(items.id, itemId)).limit(1);
+  const [item] = await db
+    .select()
+    .from(items)
+    .where(eq(items.id, itemId))
+    .limit(1);
   if (!item) return { ok: false, error: "Item not found" };
-  if (!item.snkrdunkId) return { ok: false, error: "Link the SNKRDUNK card first." };
+  if (!item.snkrdunkId)
+    return { ok: false, error: "Link the SNKRDUNK card first." };
   const wasSold = item.snkrdunkPriceBasis === "sold";
   const clearing = input.price.trim() === "";
   const basis = clearing ? "ask" : input.basis;
-  if (!isSnkrdunkBasis(basis)) return { ok: false, error: "Unknown valuation basis." };
+  if (!isSnkrdunkBasis(basis))
+    return { ok: false, error: "Unknown valuation basis." };
 
   let soldMinor: number | null = null;
   let currency: CurrencyCode | null = null;
   let soldOn: string | null = null;
   if (!clearing) {
     const code = input.currency.toUpperCase();
-    if (!isSupportedCurrency(code)) return { ok: false, error: `Unsupported currency: ${code}` };
+    if (!isSupportedCurrency(code))
+      return { ok: false, error: `Unsupported currency: ${code}` };
     currency = code;
     try {
       soldMinor = parseAmountLoose(input.price, code);
     } catch (err) {
-      return { ok: false, error: err instanceof Error ? err.message : "Invalid price" };
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : "Invalid price",
+      };
     }
-    if (soldMinor <= 0) return { ok: false, error: "The sale price must be more than zero." };
+    if (soldMinor <= 0)
+      return { ok: false, error: "The sale price must be more than zero." };
     const date = parseSoldOn(input.soldOn, new Date());
     if (!date.ok) return { ok: false, error: date.error };
     soldOn = date.iso;
@@ -581,7 +638,8 @@ export async function setSnkrdunkSale(
     // Back to the ask: the newest stored price is still the sale, so re-read the ask.
     const res = await refreshPriceFromSnkrdunk(itemId);
     priced = res.ok;
-    if (!res.ok) note = `Switched to the lowest ask, but it could not be read yet: ${res.error}`;
+    if (!res.ok)
+      note = `Switched to the lowest ask, but it could not be read yet: ${res.error}`;
   }
 
   revalidatePath("/");
@@ -665,7 +723,9 @@ async function snkrdunkLinkedIds(itemIds: string[]): Promise<Set<string>> {
   const rows = await db
     .select({ id: items.id })
     .from(items)
-    .where(and(inArray(items.id, itemIds), sql`${items.snkrdunkId} IS NOT NULL`));
+    .where(
+      and(inArray(items.id, itemIds), sql`${items.snkrdunkId} IS NOT NULL`),
+    );
   return new Set(rows.map((r) => r.id));
 }
 
@@ -686,13 +746,23 @@ async function snkrdunkSoldBasisIds(itemIds: string[]): Promise<Set<string>> {
 }
 
 /** Latest SNKRDUNK-sourced price per item (its own cooldown, whatever else priced it). */
-async function latestSnkrdunkPricedAt(itemIds: string[]): Promise<Map<string, Date>> {
+async function latestSnkrdunkPricedAt(
+  itemIds: string[],
+): Promise<Map<string, Date>> {
   const out = new Map<string, Date>();
   if (itemIds.length === 0) return out;
   const rows = await db
-    .select({ id: marketPrices.itemId, at: sql<Date>`MAX(${marketPrices.fetchedAt})` })
+    .select({
+      id: marketPrices.itemId,
+      at: sql<Date>`MAX(${marketPrices.fetchedAt})`,
+    })
     .from(marketPrices)
-    .where(and(inArray(marketPrices.itemId, itemIds), eq(marketPrices.source, "snkrdunk")))
+    .where(
+      and(
+        inArray(marketPrices.itemId, itemIds),
+        eq(marketPrices.source, "snkrdunk"),
+      ),
+    )
     .groupBy(marketPrices.itemId);
   for (const r of rows) out.set(r.id, new Date(r.at));
   return out;
@@ -728,7 +798,9 @@ export async function listPriceRefreshTargets(
 
   const lastAt = await latestPricedAtByItem();
   const linked = await snkrdunkLinkedIds(candidates.map((c) => c.id));
-  const covered = await tcgCoveredIds(candidates.filter((c) => !linked.has(c.id)).map((c) => c.id));
+  const covered = await tcgCoveredIds(
+    candidates.filter((c) => !linked.has(c.id)).map((c) => c.id),
+  );
   const cutoff = Date.now() - PRICE_REFRESH_COOLDOWN_MS;
   const eligible: PriceRefreshTarget[] = [];
   const onCooldown: PriceRefreshTarget[] = [];
@@ -881,7 +953,9 @@ export async function refreshPricesForItems(
   const linked = await snkrdunkLinkedIds(itemIds);
   const snkrdunkAt = await latestSnkrdunkPricedAt([...linked]);
   const valuedAtSale = await snkrdunkSoldBasisIds([...linked]);
-  const tcgOutcomes = await applyCatalogPrices(itemIds.filter((id) => !linked.has(id)));
+  const tcgOutcomes = await applyCatalogPrices(
+    itemIds.filter((id) => !linked.has(id)),
+  );
 
   const outcomes = await Promise.all(
     itemIds.map(async (itemId): Promise<BulkPriceOutcome> => {
@@ -923,7 +997,9 @@ export async function refreshPricesForItems(
             source: "snkrdunk",
             priceCents: res.data.priceCents,
             currency: res.data.currency,
-            message: res.data.held ? describeHold("snkrdunk", res.data.currency, res.data.held) : undefined,
+            message: res.data.held
+              ? describeHold("snkrdunk", res.data.currency, res.data.held)
+              : undefined,
           };
         }
         // SNKRDUNK has no price (out of stock, unreadable, unreachable): fall back to
@@ -950,7 +1026,11 @@ export async function refreshPricesForItems(
             source: "tcgplayer",
             priceCents: fromCatalogue.priceCents,
             currency: fromCatalogue.currency,
-            message: describeHold("tcgplayer", fromCatalogue.currency, fromCatalogue.held),
+            message: describeHold(
+              "tcgplayer",
+              fromCatalogue.currency,
+              fromCatalogue.held,
+            ),
           };
         }
         if (fromCatalogue.status === "uptodate") {
@@ -962,7 +1042,13 @@ export async function refreshPricesForItems(
             message: "TCGplayer price is already up to date",
           };
         }
-        return { itemId, itemName, status: "error", source: "tcgplayer", message: fromCatalogue.message };
+        return {
+          itemId,
+          itemName,
+          status: "error",
+          source: "tcgplayer",
+          message: fromCatalogue.message,
+        };
       }
       const priced = lastAt.get(itemId);
       if (priced && priced.getTime() > cutoff) {
@@ -1000,7 +1086,9 @@ export async function refreshPricesForItems(
           confidence: d.confidence,
           sampleSize: d.sampleSize,
           topSampleTitle: d.samples[0]?.title,
-          message: d.held ? describeHold("ebay", d.currency, d.held) : undefined,
+          message: d.held
+            ? describeHold("ebay", d.currency, d.held)
+            : undefined,
         };
       } catch (err) {
         return {
@@ -1013,8 +1101,41 @@ export async function refreshPricesForItems(
     }),
   );
 
+  await recordPriceProblems(outcomes);
+
   revalidatePath("/");
   revalidatePath("/items");
   revalidatePath("/analytics");
   return { ok: true, data: outcomes };
+}
+
+/**
+ * Keep, on each item the refresh could not price, the reason and the time (see
+ * `calc/price_problem.ts`). This is bookkeeping: it can never fail the refresh itself.
+ */
+async function recordPriceProblems(
+  outcomes: BulkPriceOutcome[],
+): Promise<void> {
+  const now = new Date();
+  const failed: { id: string; note: string }[] = [];
+  for (const o of outcomes) {
+    const u = problemUpdate(o);
+    if (u.kind === "set") failed.push({ id: o.itemId, note: u.note });
+  }
+  if (failed.length === 0) return;
+  try {
+    await Promise.all(
+      failed.map(({ id, note }) =>
+        db
+          .update(items)
+          .set({ priceProblem: note, priceProblemAt: now })
+          .where(eq(items.id, id)),
+      ),
+    );
+  } catch (err) {
+    console.error(
+      "[prices] could not record why a price was not updated:",
+      err,
+    );
+  }
 }

@@ -13,6 +13,8 @@
  * signs everyone out.
  */
 
+import { isPwaPublicPath } from "./pwa";
+
 export const SESSION_COOKIE = "pi_session";
 export const SESSION_DAYS = 30;
 export const MIN_PASSWORD_LENGTH = 8;
@@ -166,13 +168,20 @@ export async function passwordMatches(
 // ── Where a request may go ─────────────────────────────────────────────────
 
 /**
- * Paths reachable without signing in: the login page and the call it makes, and
- * the scheduler's price refresh, which has no session and is guarded by its own
- * token instead (see app/api/cron/refresh-prices).
+ * Paths reachable without signing in: the login page and the call it makes, the
+ * scheduler's price refresh, which has no session and is guarded by its own token
+ * instead (see app/api/cron/refresh-prices), and the home-screen manifest and icons
+ * (a name and a picture, which a browser fetches without the cookie).
  */
 export function isPublicPath(pathname: string): boolean {
   const p = pathname.length > 1 ? pathname.replace(/\/+$/, "") : pathname;
-  return p === "/login" || p === "/api/auth/login" || p === "/api/cron/refresh-prices";
+  return (
+    p === "/login" ||
+    p === "/api/auth/login" ||
+    p === "/api/cron/refresh-prices" ||
+    // The app's name and icon, asked for by a browser without the login cookie.
+    isPwaPublicPath(p)
+  );
 }
 
 /**

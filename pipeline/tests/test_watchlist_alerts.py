@@ -14,6 +14,7 @@ from typing import Any
 from unittest.mock import MagicMock, patch
 
 from poke_pipeline import watchlist_alerts as wa
+from poke_pipeline import webhook
 from poke_pipeline.watchlist_alerts import Candidate, build_message, decide, format_money
 
 
@@ -195,10 +196,30 @@ def test_fetch_only_trusts_a_watched_cards_recent_ask() -> None:
     cur = conn.cursor.return_value.__enter__.return_value
     sql, params = cur.execute.call_args.args
     # The ask is compared by age, with the same limit the web app uses ...
-    assert params == (wa.ASK_MAX_AGE_DAYS,)
+    assert params == (wa.CATALOG_MAX_AGE_DAYS, wa.ASK_MAX_AGE_DAYS)
     assert "w.ask_at >= now() - make_interval(days => %s)" in sql
     # ... and a card tracked on SNKRDUNK is never priced from an item instead.
     assert "w.snkrdunk_id IS NULL" in sql
+
+
+def test_fetch_prices_a_followed_catalogue_product_from_its_recent_daily_price() -> None:
+    conn = _conn_returning([])
+    wa.fetch_candidates(conn)
+    cur = conn.cursor.return_value.__enter__.return_value
+    sql, _ = cur.execute.call_args.args
+    # TCGplayer's market price for the followed product, only while the catalogue is fresh ...
+    assert "FROM catalog_prices c" in sql
+    assert "c.product_id = w.catalog_product_id" in sql
+    assert "c.market_cents > 0" in sql
+    assert "c.day >= date_trunc('day', now()) - make_interval(days => %s)" in sql
+    # ... and an entry that follows a product is never priced from an item instead.
+    assert "w.catalog_product_id IS NULL" in sql
+    assert "w.catalog_product_id IS NOT NULL" in sql
+
+
+def test_message_names_a_followed_products_source() -> None:
+    msg = build_message((cand(target=7_000, price=6_805, currency="USD", via="TCGplayer market"),))
+    assert "now $68.05 TCGplayer market (2.8% below your target of $70.00)" in msg
 
 
 # ── run ─────────────────────────────────────────────────────────────────
@@ -297,13 +318,13 @@ def test_post_returns_false_on_http_error() -> None:
     client = MagicMock()
     client.__enter__.return_value = client
     client.post.return_value.raise_for_status.side_effect = RuntimeError("boom")
-    with patch.object(wa.httpx, "Client", return_value=client):
+    with patch.object(webhook.httpx, "Client", return_value=client):
         assert wa._post("http://hook", "hi") is False
 
 
 def test_post_sends_slack_and_discord_keys() -> None:
     client = MagicMock()
     client.__enter__.return_value = client
-    with patch.object(wa.httpx, "Client", return_value=client):
+    with patch.object(webhook.httpx, "Client", return_value=client):
         assert wa._post("http://hook", "hello") is True
     assert client.post.call_args.kwargs["json"] == {"text": "hello", "content": "hello"}

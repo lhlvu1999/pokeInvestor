@@ -8,6 +8,9 @@ import { Money } from "@/components/Money";
 import { buildPreview, transformRow, type RawCsvRow } from "@/lib/import";
 import { MAX_IMAGES, type ExtractedRow } from "@/lib/screenshot_import";
 import { importParsedRows } from "@/lib/server/import";
+import { canAddNewPart } from "@/lib/calc/import_dupes";
+import { RepeatNotice } from "./RepeatNotice";
+import { useRepeatCheck } from "./useRepeatCheck";
 import { extractFromScreenshots, type VisionStatus } from "@/lib/server/vision";
 
 type Thumb = { name: string; url: string };
@@ -166,15 +169,64 @@ export function ScreenshotImport({
     [ready, live],
   );
 
+  // Rows already in your history are left out unless you say otherwise. The rows are only known
+  // once every row has been checked, so the lookup waits for that.
+  const repeatCheck = useRepeatCheck(preview?.rows ?? null, currency);
+  // Which of the review rows are repeats: the checked rows and the preview's rows line up one to one.
+  // What happens to each review row that is already (partly) in your history, for its tag.
+  const rowNotes = useMemo(() => {
+    const notes = new Map<number, { text: string; leftOut: boolean }>();
+    if (repeatCheck.checks && preview)
+      live.forEach((r, i) => {
+        const c = repeatCheck.checks![i];
+        const row = preview.rows[i];
+        if (!c || !row || c.match === "new") return;
+        if (c.match === "repeat") {
+          const on = repeatCheck.includeRepeats;
+          notes.set(r.id, {
+            text: on
+              ? "already in history: added again"
+              : "already in history: left out",
+            leftOut: !on,
+          });
+        } else if (repeatCheck.partialMode === "all") {
+          notes.set(r.id, {
+            text: "partly in history: added whole",
+            leftOut: false,
+          });
+        } else if (
+          repeatCheck.partialMode === "newPart" &&
+          canAddNewPart(row, c)
+        ) {
+          notes.set(r.id, {
+            text: "partly in history: only the sale is added",
+            leftOut: false,
+          });
+        } else {
+          notes.set(r.id, {
+            text: "partly in history: left out",
+            leftOut: true,
+          });
+        }
+      });
+    return notes;
+  }, [repeatCheck, preview, live]);
+  const planned = useMemo(
+    () => (preview ? repeatCheck.plan(preview.rows) : []),
+    [preview, repeatCheck],
+  );
+
   function save() {
     if (!preview) return;
     setError(null);
     startSaving(async () => {
       const res = await importParsedRows({
         currency,
-        rows: preview.rows.map((r) => ({
+        rows: planned.map((r) => ({
           itemDisplayName: r.itemDisplayName,
           transactions: r.transactions,
+          // A sale added to a purchase that is already there joins its lot.
+          ...(r.lotId !== undefined ? { lotId: r.lotId } : {}),
         })),
       });
       if (!res.ok) {
@@ -187,6 +239,8 @@ export function ScreenshotImport({
       setRows(null);
       setThumbs([]);
       filesRef.current = [];
+      // What was imported is history now: the same rows read again must be looked up afresh.
+      repeatCheck.reset();
       router.refresh();
     });
   }
@@ -300,6 +354,10 @@ export function ScreenshotImport({
           ready={ready}
           currency={currency}
           saving={saving}
+          rowNotes={rowNotes}
+          toImport={preview ? planned.length : live.length}
+          newPartRows={planned.filter((r) => r.lotId !== undefined).length}
+          check={repeatCheck}
           onEdit={edit}
           onConfirmAll={() =>
             setRows(
@@ -324,6 +382,10 @@ function Review({
   ready,
   currency,
   saving,
+  rowNotes,
+  toImport,
+  newPartRows,
+  check,
   onEdit,
   onConfirmAll,
   onSave,
@@ -336,10 +398,19 @@ function Review({
   ready: boolean;
   currency: string;
   saving: boolean;
+  /** The review rows already in your history. */
+  rowNotes: ReadonlyMap<number, { text: string; leftOut: boolean }>;
+  /** Rows that will be imported, after what is already in your history is taken out. */
+  toImport: number;
+  /** Partly-there rows whose new part is added to the purchase already there. */
+  newPartRows: number;
+  /** What the check against your history found (see `useRepeatFlags`). */
+  check: ReturnType<typeof useRepeatCheck>;
   onEdit: (id: number, patch: Partial<ReviewRow>) => void;
   onConfirmAll: () => void;
   onSave: () => void;
 }) {
+  const { includeRepeats } = check;
   if (rows.length === 0) {
     return (
       <p className="text-sm text-zinc-600 dark:text-zinc-300">
@@ -373,14 +444,28 @@ function Review({
         </button>
         <Button
           className="sm:ml-auto"
-          disabled={!ready || saving}
+          disabled={
+            !ready || saving || toImport === 0 || check.status === "checking"
+          }
           onClick={onSave}
         >
           {saving
             ? "Importing…"
-            : `Import ${live.length} ${live.length === 1 ? "row" : "rows"}`}
+            : `Import ${toImport} ${toImport === 1 ? "row" : "rows"}`}
         </Button>
       </div>
+      <RepeatNotice
+        status={check.status}
+        repeats={check.repeats}
+        partial={check.partial}
+        total={live.length}
+        includeRepeats={includeRepeats}
+        onIncludeRepeats={check.setIncludeRepeats}
+        partialMode={check.partialMode}
+        onPartialMode={check.setPartialMode}
+        newPartRows={newPartRows}
+        className="rounded-lg border border-amber-300 dark:border-amber-800"
+      />
       {!ready && live.length > 0 && (
         <p className="text-xs text-zinc-500">
           {problems.size > 0
@@ -482,6 +567,11 @@ function Review({
                       amount={Math.round(Number(r.amountIn))}
                       currency={currency}
                     />
+                  </span>
+                )}
+                {rowNotes.has(r.id) && (
+                  <span className="rounded-full border border-amber-500/60 px-1.5 text-[11px] text-amber-700 dark:text-amber-300 whitespace-nowrap">
+                    {rowNotes.get(r.id)!.text}
                   </span>
                 )}
                 <button

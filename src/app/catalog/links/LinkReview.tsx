@@ -303,7 +303,7 @@ function Row({ row, children }: { row: LinkRow; children: React.ReactNode }) {
       <div className="sm:col-span-2 min-w-0">
         <div className="font-medium leading-snug">{row.name}</div>
         <div className="text-xs text-zinc-500">
-          {row.held > 0 ? `${row.held} held` : "none held"}
+          {row.held > 0 ? `${row.held} held` : "sold out"}
           {row.itemUsdCents != null &&
             ` · your price ≈ ${usd(row.itemUsdCents)}`}
         </div>

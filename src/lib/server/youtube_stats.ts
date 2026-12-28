@@ -8,6 +8,7 @@
 
 import { sql } from "drizzle-orm";
 import { db } from "@/db/client";
+import { feedStatus, quietFeedText } from "@/lib/calc/insight_feed";
 
 export type YoutubeSourceStats = {
   sourceId: string;
@@ -130,6 +131,28 @@ export async function getPipelineHealth(): Promise<PipelineHealth> {
     totalInsightPending: Number(row.total_insight_pending ?? 0),
     totalInsights: Number(row.total_insights ?? 0),
   };
+}
+
+/**
+ * Whether the creator-video feed is still being read: when the pipeline last found a
+ * video and how many sources it is set up to read (see `calc/insight_feed.ts`). Null
+ * when it is fresh or was never used, so callers only handle the case worth saying.
+ */
+export async function getQuietFeed(
+  now: Date = new Date(),
+): Promise<{ title: string; detail: string; ageDays: number } | null> {
+  const [row] = await db.execute<{ newest: Date | string | null; sources: string }>(sql`
+    select (select max(discovered_at) from youtube_videos) as newest,
+           (select count(*)::text from youtube_sources) as sources
+  `);
+  const newestFoundAt = row?.newest ? new Date(row.newest) : null;
+  const status = feedStatus({
+    newestFoundAt,
+    sourceCount: Number(row?.sources ?? 0),
+    now,
+  });
+  if (status.state !== "quiet" || !newestFoundAt) return null;
+  return { ...quietFeedText(status, newestFoundAt), ageDays: status.ageDays };
 }
 
 export type OrphanChannel = {

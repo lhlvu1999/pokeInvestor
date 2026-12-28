@@ -26,30 +26,45 @@ export type StageInfo = {
   atLow: boolean;
 };
 
-/** Stage info by watchlist entry id, for entries linked to a catalogue product. */
+/**
+ * Stage info by watchlist entry id, for entries tied to a catalogue product: either
+ * followed in the catalogue directly, or linked to an item that is.
+ */
 export async function getStageInfos(
   rows: ReadonlyArray<WatchlistRow>,
 ): Promise<Map<string, StageInfo>> {
   const out = new Map<string, StageInfo>();
   const itemIds = rows
+    .filter((r) => r.entry.catalogProductId == null)
     .map((r) => r.entry.itemId)
     .filter((id): id is string => id != null);
-  if (itemIds.length === 0) return out;
 
-  const linked = await db
-    .select({ id: items.id, productId: items.catalogProductId })
-    .from(items)
-    .where(inArray(items.id, itemIds));
-  const productOf = new Map(
-    linked.filter((l) => l.productId != null).map((l) => [l.id, Number(l.productId)]),
-  );
+  const productOf = new Map<string, number>();
+  if (itemIds.length > 0) {
+    const linked = await db
+      .select({ id: items.id, productId: items.catalogProductId })
+      .from(items)
+      .where(inArray(items.id, itemIds));
+    for (const l of linked) {
+      if (l.productId != null) productOf.set(l.id, Number(l.productId));
+    }
+  }
+  const productIdOf = (r: WatchlistRow): number | undefined =>
+    r.entry.catalogProductId ??
+    (r.entry.itemId ? productOf.get(r.entry.itemId) : undefined);
+
+  const productIds = [
+    ...new Set(rows.map(productIdOf).filter((id): id is number => id != null)),
+  ];
+  if (productIds.length === 0) return out;
+
   const [lifecycles, cohort] = await Promise.all([
-    getLifecycles([...productOf.values()]),
+    getLifecycles(productIds),
     getAgedProducts(),
   ]);
 
   for (const r of rows) {
-    const productId = r.entry.itemId ? productOf.get(r.entry.itemId) : undefined;
+    const productId = productIdOf(r);
     const life = productId != null ? lifecycles.get(productId) : undefined;
     if (!life) continue;
     const low = life.kind ? usualLow(cohort, life.kind, life.language) : null;

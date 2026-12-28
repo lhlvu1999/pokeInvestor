@@ -24,7 +24,7 @@ import {
   trackOnSnkrdunk,
 } from "@/lib/server/watch_snkrdunk_actions";
 import type { WatchAskOutcome } from "@/lib/server/watch_asks";
-import { SnkrdunkCardPicker } from "./SnkrdunkCardPicker";
+import { SnkrdunkCardPicker } from "@/components/SnkrdunkCardPicker";
 
 const smallButton =
   "inline-flex items-center justify-center rounded-md px-3 h-9 text-sm font-medium border border-zinc-300 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-50";

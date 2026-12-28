@@ -16,12 +16,26 @@ import {
   type TimelinePoint,
 } from "@/lib/calc/portfolio_chart";
 import { formatAmount, formatCompactAmount } from "@/lib/currency";
-import type { PortfolioValuePoint } from "@/lib/server/portfolio";
+import { bridgeTotal, switchWorthSaying } from "@/lib/calc/value_bridge";
+import type {
+  PortfolioValuePoint,
+  ValueBridge,
+} from "@/lib/server/portfolio";
 
 type Props = {
   data: PortfolioValuePoint[];
   currency: string;
+  /**
+   * What made the value change over a range, by the start of the range. When the range
+   * shown has one, a short list under the change figure splits the change into its causes.
+   */
+  bridges?: ValueBridge[];
 };
+
+/** "+₫54.5M" / "−₫28.6M": the amount with its sign. */
+function signed(amount: number, currency: string): string {
+  return `${amount > 0 ? "+" : amount < 0 ? "−" : ""}${formatAmount(Math.abs(amount), currency)}`;
+}
 
 const ORANGE = "#ff7a1a";
 const BLUE = "#60a5fa";
@@ -43,7 +57,7 @@ const GRID_COLUMNS = 12;
  * only recorded later). Hover (or touch) for the exact figures. Before any price
  * exists, cost basis is the only line.
  */
-export function PortfolioValueChart({ data, currency }: Props) {
+export function PortfolioValueChart({ data, currency, bridges = [] }: Props) {
   const ids = useId().replace(/:/g, "");
   const boxRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(720);
@@ -92,7 +106,21 @@ export function PortfolioValueChart({ data, currency }: Props) {
     pointsInRange(timeline, r, now).filter((p) => mainOf(p) != null).length >=
     2;
   const phrase = CHART_RANGES.find((r) => r.key === range)?.phrase ?? "";
-  const change = changeOver(main.map((p) => ({ v: mainOf(p) as number })));
+  // The change is read from every point in the range, not from the thinned ones that are
+  // drawn: thinning is for the picture, and it can start a day or two after the range does.
+  const rangeMain = pointsInRange(timeline, range, now).filter(
+    (p) => mainOf(p) != null,
+  );
+  const change = changeOver(rangeMain.map((p) => ({ v: mainOf(p) as number })));
+  // The change is not all performance: stock bought or sold, a change of price source,
+  // and items that had no price at the start all move it too. Split it up.
+  const bridge =
+    hasMarket && change && rangeMain.length >= 2
+      ? (bridges.find((n) => n.fromT === rangeMain[0].t) ?? null)
+      : null;
+  const startValue = bridge ? (mainOf(rangeMain[0]) as number) : 0;
+  const switchHeadline =
+    bridge != null && switchWorthSaying(bridge, startValue);
 
   const pills = (
     <div
@@ -260,6 +288,69 @@ export function PortfolioValueChart({ data, currency }: Props) {
           </span>
         )}
       </div>
+
+      {bridge && (
+        <details className="mb-2 px-1 text-xs text-zinc-500">
+          <summary className="cursor-pointer select-none hover:text-zinc-700 dark:hover:text-zinc-300">
+            What made this change
+            {switchHeadline
+              ? `: includes ${signed(bridge.switched, currency)} from a change of price source`
+              : ""}
+          </summary>
+          <table className="mt-1.5 tabular-nums">
+            <tbody>
+              {(
+                [
+                  ["Stock you bought", bridge.bought, ""],
+                  ["Stock that left (sold or given away)", bridge.sold, ""],
+                  [
+                    "Price moves, same source",
+                    bridge.market,
+                    "what the market did to what you held at the start",
+                  ],
+                  [
+                    "Change of price source",
+                    bridge.switched,
+                    bridge.switchedCount > 0
+                      ? `${bridge.switchedCount} item${bridge.switchedCount === 1 ? "" : "s"}${bridge.mostly ? `, mostly ${bridge.mostly}` : ""}: the two sources measure differently`
+                      : "",
+                  ],
+                  [
+                    "Items that had no price yet",
+                    bridge.coverage,
+                    "their value was missing from the start of the range",
+                  ],
+                ] as Array<[string, number, string]>
+              )
+                .filter(([, amount]) => amount !== 0)
+                .map(([label, amount, hint]) => (
+                  <tr key={label} className="align-baseline">
+                    <td className="pr-4 py-0.5 text-zinc-600 dark:text-zinc-400">
+                      {label}
+                    </td>
+                    <td
+                      className={`pr-3 py-0.5 text-right whitespace-nowrap ${
+                        amount > 0
+                          ? "text-emerald-600 dark:text-emerald-400"
+                          : "text-rose-500 dark:text-rose-400"
+                      }`}
+                    >
+                      {signed(amount, currency)}
+                    </td>
+                    <td className="py-0.5 text-[11px] text-zinc-400">{hint}</td>
+                  </tr>
+                ))}
+              <tr className="border-t border-zinc-200 font-medium text-zinc-700 dark:border-zinc-800 dark:text-zinc-300">
+                <td className="pr-4 pt-1">The change above</td>
+                <td className="pr-3 pt-1 text-right whitespace-nowrap">
+                  {signed(bridgeTotal(bridge), currency)}
+                </td>
+                <td />
+              </tr>
+            </tbody>
+          </table>
+        </details>
+      )}
 
       <div ref={boxRef} className="relative">
         <svg

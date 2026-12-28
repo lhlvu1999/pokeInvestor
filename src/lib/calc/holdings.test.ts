@@ -4,6 +4,8 @@ import {
   InsufficientHoldingsError,
   MixedCurrencyError,
   computeHoldings,
+  oldestHeldAt,
+  purchaseFlows,
   valueHoldings,
 } from "./holdings";
 
@@ -650,5 +652,257 @@ describe("valueHoldings", () => {
     expect(v.unrealizedProfitCents).toBe(0);
     expect(v.totalProfitCents).toBe(0);
     expect(v.inventoryCostCents).toBe(33_600);
+  });
+});
+
+describe("purchaseFlows", () => {
+  const buy = (
+    iso: string,
+    quantity: number,
+    finalValueCents: number,
+    over = {},
+  ) =>
+    tx({ type: "buy", quantity, finalValueCents, occurredAt: t(iso), ...over });
+  const sell = (
+    iso: string,
+    quantity: number,
+    finalValueCents: number,
+    over = {},
+  ) =>
+    tx({
+      type: "sell",
+      quantity,
+      finalValueCents,
+      occurredAt: t(iso),
+      ...over,
+    });
+
+  const sold = (
+    boughtAt: string,
+    soldAt: string,
+    qty: number,
+    proceeds: number,
+    normal = true,
+  ) => ({
+    boughtAt: t(boughtAt),
+    soldAt: t(soldAt),
+    qty,
+    proceeds,
+    normal,
+  });
+
+  it("is empty with no transactions", () => {
+    expect(purchaseFlows([])).toEqual({
+      bought: [],
+      sold: [],
+      held: [],
+      onTheWay: [],
+    });
+  });
+
+  it("lists every purchase with its date, units and what it cost", () => {
+    const f = purchaseFlows([
+      buy("2026-01-05", 2, 200),
+      buy("2026-02-05", 3, 450),
+    ]);
+    expect(f.bought).toEqual([
+      { at: t("2026-01-05"), qty: 2, amount: 200 },
+      { at: t("2026-02-05"), qty: 3, amount: 450 },
+    ]);
+    expect(f.sold).toEqual([]);
+    expect(f.held.map((h) => [h.qty, h.cost])).toEqual([
+      [2, 200],
+      [3, 450],
+    ]);
+  });
+
+  it("splits a sale across the purchases it drew on, first in first out, with proceeds by unit", () => {
+    // 2 units bought in January, 3 in February; a sale of 4 units for 800 takes 2 + 2.
+    const f = purchaseFlows([
+      buy("2026-01-05", 2, 200),
+      buy("2026-02-05", 3, 450),
+      sell("2026-03-01", 4, 800),
+    ]);
+    expect(f.sold).toEqual([
+      sold("2026-01-05", "2026-03-01", 2, 400),
+      sold("2026-02-05", "2026-03-01", 2, 400),
+    ]);
+    expect(f.held).toEqual([{ boughtAt: t("2026-02-05"), qty: 1, cost: 150 }]);
+  });
+
+  it("sends a lot-specific sale to its own purchase, not the oldest", () => {
+    const f = purchaseFlows([
+      buy("2026-01-05", 1, 100, { lotId: "a" }),
+      buy("2026-02-05", 1, 100, { lotId: "b" }),
+      sell("2026-03-01", 1, 300, { lotId: "b" }),
+    ]);
+    expect(f.sold).toEqual([sold("2026-02-05", "2026-03-01", 1, 300)]);
+    expect(f.held.map((h) => h.boughtAt)).toEqual([t("2026-01-05")]);
+  });
+
+  it("keeps paid-for purchases that have not arrived apart from what is held", () => {
+    const f = purchaseFlows([
+      buy("2026-01-05", 1, 100),
+      buy("2026-02-05", 2, 500, { status: "pending" }),
+    ]);
+    expect(f.onTheWay).toEqual([
+      { boughtAt: t("2026-02-05"), qty: 2, cost: 500 },
+    ]);
+    expect(f.held.map((h) => h.qty)).toEqual([1]);
+    // The money is out either way.
+    expect(f.bought.map((b) => b.amount)).toEqual([100, 500]);
+  });
+
+  it("adds up to what computeHoldings reports", () => {
+    const txs = [
+      buy("2026-01-05", 5, 500),
+      buy("2026-02-05", 5, 700),
+      sell("2026-03-01", 3, 450),
+      sell("2026-04-01", 4, 640),
+      buy("2026-05-01", 2, 300, { status: "pending" }),
+    ];
+    const f = purchaseFlows(txs);
+    const h = computeHoldings(txs);
+    expect(f.bought.reduce((a, b) => a + b.amount, 0)).toBe(h.totalBoughtCents);
+    expect(f.sold.reduce((a, s) => a + s.proceeds, 0)).toBeCloseTo(
+      h.totalSoldCents,
+      9,
+    );
+    expect(f.sold.reduce((a, s) => a + s.qty, 0)).toBe(h.soldQuantity);
+    expect(f.held.reduce((a, s) => a + s.qty, 0)).toBe(h.quantity);
+    expect(f.onTheWay.reduce((a, s) => a + s.qty, 0)).toBe(h.pendingQuantity);
+    // Money in less money out, for the units held, equals total profit at cost.
+    const heldCost = f.held.reduce((a, s) => a + s.cost, 0);
+    expect(
+      h.totalSoldCents - h.totalBoughtCents + heldCost + h.pendingCostCents,
+    ).toBe(h.realizedProfitCents);
+  });
+
+  it("takes the oldest units first under the average method", () => {
+    const f = purchaseFlows(
+      [
+        buy("2026-01-05", 2, 200),
+        buy("2026-02-05", 2, 600),
+        sell("2026-03-01", 3, 900),
+      ],
+      "average",
+    );
+    expect(f.sold).toEqual([
+      sold("2026-01-05", "2026-03-01", 2, 600),
+      sold("2026-02-05", "2026-03-01", 1, 300),
+    ]);
+  });
+
+  it("says when each piece was sold, and whether it was a normal sale", () => {
+    const f = purchaseFlows([
+      buy("2026-01-05", 4, 400),
+      sell("2026-02-01", 1, 150),
+      sell("2026-03-01", 1, 0, { exitReason: "gifted" }),
+      sell("2026-04-01", 1, 0),
+      sell("2026-05-01", 1, 120, { exitReason: "opened" }),
+    ]);
+    expect(f.sold.map((p) => [p.soldAt, p.normal])).toEqual([
+      [t("2026-02-01"), true],
+      [t("2026-03-01"), false],
+      [t("2026-04-01"), false],
+      [t("2026-05-01"), false],
+    ]);
+  });
+
+  it("throws what computeHoldings throws", () => {
+    expect(() => purchaseFlows([sell("2026-01-01", 1, 100)])).toThrow(
+      InsufficientHoldingsError,
+    );
+    expect(() =>
+      purchaseFlows([
+        buy("2026-01-01", 1, 100),
+        buy("2026-01-02", 1, 100, { currency: "VND" }),
+      ]),
+    ).toThrow(MixedCurrencyError);
+  });
+});
+
+describe("oldestHeldAt", () => {
+  const buy = (iso: string, quantity: number, over = {}) =>
+    tx({
+      type: "buy",
+      quantity,
+      finalValueCents: 100 * quantity,
+      occurredAt: t(iso),
+      ...over,
+    });
+  const sell = (iso: string, quantity: number, over = {}) =>
+    tx({
+      type: "sell",
+      quantity,
+      finalValueCents: 150 * quantity,
+      occurredAt: t(iso),
+      ...over,
+    });
+
+  it("is null with nothing held", () => {
+    expect(oldestHeldAt([])).toBeNull();
+    expect(
+      oldestHeldAt([buy("2026-01-01", 1), sell("2026-02-01", 1)]),
+    ).toBeNull();
+  });
+
+  it("is the first purchase while any of it is held", () => {
+    expect(oldestHeldAt([buy("2026-01-01", 2), buy("2026-03-01", 1)])).toEqual(
+      t("2026-01-01"),
+    );
+    expect(
+      oldestHeldAt([
+        buy("2026-01-01", 2),
+        buy("2026-03-01", 1),
+        sell("2026-04-01", 1),
+      ]),
+    ).toEqual(t("2026-01-01"));
+  });
+
+  it("moves on to the next purchase once the first is sold, under FIFO", () => {
+    expect(
+      oldestHeldAt([
+        buy("2026-01-01", 1),
+        buy("2026-03-01", 1),
+        sell("2026-04-01", 1),
+      ]),
+    ).toEqual(t("2026-03-01"));
+  });
+
+  it("follows a sale that names its lot, so the older lot can stay", () => {
+    expect(
+      oldestHeldAt([
+        buy("2026-01-01", 1, { lotId: "a" }),
+        buy("2026-03-01", 1, { lotId: "b" }),
+        sell("2026-04-01", 1, { lotId: "a" }),
+      ]),
+    ).toEqual(t("2026-03-01"));
+    expect(
+      oldestHeldAt([
+        buy("2026-01-01", 1, { lotId: "a" }),
+        buy("2026-03-01", 1, { lotId: "b" }),
+        sell("2026-04-01", 1, { lotId: "b" }),
+      ]),
+    ).toEqual(t("2026-01-01"));
+  });
+
+  it("does not count purchases that have not arrived", () => {
+    expect(
+      oldestHeldAt([
+        buy("2026-01-01", 1, { status: "pending" }),
+        buy("2026-03-01", 1),
+      ]),
+    ).toEqual(t("2026-03-01"));
+  });
+
+  it("is null rather than an error when the history will not replay", () => {
+    expect(oldestHeldAt([sell("2026-01-01", 1)])).toBeNull();
+    expect(
+      oldestHeldAt([
+        buy("2026-01-01", 1),
+        buy("2026-01-02", 1, { currency: "VND" }),
+      ]),
+    ).toBeNull();
   });
 });

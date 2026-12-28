@@ -29,6 +29,7 @@ from poke_pipeline import (
     stage_alerts,
     transcripts,
     watchlist_alerts,
+    webhook,
     weekly_digest,
 )
 from poke_pipeline.db import close_pool
@@ -267,6 +268,18 @@ def cmd_weekly_digest(
             typer.echo(f"weekly-digest: {'posted' if r.posted else 'not posted'}")
     finally:
         close_pool()
+
+
+@app.command("test-webhook")
+def cmd_test_webhook() -> None:
+    """Send one test message to ALERT_WEBHOOK_URL, to check that alerts will arrive.
+    Reads nothing from the database and changes nothing. Exits non-zero if the
+    message was not delivered.
+    """
+    ok, said = webhook.send_test()
+    typer.echo(f"test-webhook: {said}")
+    if not ok:
+        raise typer.Exit(1)
 
 
 @app.command("refresh-prices")

@@ -134,3 +134,36 @@ export function withCooledDown(s: RefreshSummary, cooledDown: number): RefreshSu
 export function runSucceeded(s: RefreshSummary): boolean {
   return s.stopped !== "failing" && s.stopped !== "error";
 }
+
+const STOPPED_TEXT: Record<Exclude<StoppedBecause, null>, string> = {
+  budget: "Stopped early: it ran out of its time budget, so the rest will be done next time.",
+  limit: "Stopped early: there were more items than one run handles, so the rest will be done next time.",
+  failing: "Stopped: several items in a row failed, so the keys or the service are probably down.",
+  error: "Stopped: the refresh could not continue.",
+};
+
+/**
+ * A finished run in plain words, one line each, for a command-line report. It says what was
+ * done, what was not and why, and which items need a look.
+ */
+export function describeRun(s: RefreshSummary): string[] {
+  const lines: string[] = [];
+  const parts = [
+    `${s.saved} priced`,
+    s.cooldown > 0 ? `${s.cooldown} priced within the last hour, left as they were` : null,
+    s.held > 0 ? `${s.held} held for review (a big jump)` : null,
+    s.skipped > 0 ? `${s.skipped} estimate${s.skipped === 1 ? "" : "s"} too uncertain to keep` : null,
+    s.noData > 0 ? `${s.noData} with too few listings` : null,
+    s.errors > 0 ? `${s.errors} failed` : null,
+  ].filter((x): x is string => x != null);
+  lines.push(
+    `${s.considered} held item${s.considered === 1 ? "" : "s"} considered: ${parts.join(", ")}.`,
+  );
+  if (s.stopped) lines.push(STOPPED_TEXT[s.stopped]);
+  if (s.firstError && (s.errors > 0 || s.stopped)) lines.push(`First error: ${s.firstError}`);
+  for (const p of s.problems) {
+    lines.push(`  ${p.status.replace("_", " ")}: ${p.name}${p.message ? ` (${p.message})` : ""}`);
+  }
+  lines.push(`Took ${(s.durationMs / 1000).toFixed(s.durationMs < 10_000 ? 1 : 0)} s.`);
+  return lines;
+}

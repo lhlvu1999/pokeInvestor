@@ -6,7 +6,7 @@
  * by itself. Used when adding a watch entry and when editing one.
  */
 
-import { useRef, useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import { Select, TextInput } from "@/components/ui";
 import {
   SNKRDUNK_GRADES,
@@ -52,6 +52,7 @@ export function SnkrdunkCardPicker({
   searchText,
   onPickTitle,
   label,
+  autoSearch = false,
 }: {
   link: string;
   onLink: (value: string) => void;
@@ -63,6 +64,12 @@ export function SnkrdunkCardPicker({
   onPickTitle?: (title: string) => void;
   /** Names the fields for screen readers (the entry or form they belong to). */
   label: string;
+  /**
+   * Search once as soon as there is text to search for (and again if it changes),
+   * instead of waiting for the button. For a parent that has just filled the text in
+   * for the person, such as a PSA lookup.
+   */
+  autoSearch?: boolean;
 }) {
   const [pending, startTransition] = useTransition();
   const [suggest, setSuggest] = useState<Suggest | null>(null);
@@ -88,6 +95,17 @@ export function SnkrdunkCardPicker({
       });
     });
   }
+
+  // Search on its own when asked to: once per distinct text.
+  const searchedFor = useRef<string | null>(null);
+  useEffect(() => {
+    const text = searchText.trim();
+    if (!autoSearch || text === "" || searchedFor.current === text) return;
+    searchedFor.current = text;
+    find();
+    // `find` only reads `searchText`, which is in the dependency list.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoSearch, searchText]);
 
   function pick(s: WatchSuggestion) {
     onLink(s.url);

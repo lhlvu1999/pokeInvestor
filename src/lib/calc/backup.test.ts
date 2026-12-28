@@ -1,4 +1,7 @@
+import { is } from "drizzle-orm";
+import { PgTable, getTableConfig } from "drizzle-orm/pg-core";
 import { describe, expect, it } from "vitest";
+import * as schema from "../../db/schema";
 import {
   BACKUP_FORMAT,
   BACKUP_TABLES,
@@ -78,6 +81,41 @@ describe("columnsToRestore", () => {
   });
   it("drops columns the database no longer has", () => {
     expect(columnsToRestore([{ old: 1, id: "x" }], ["id"])).toEqual(["id"]);
+  });
+});
+
+describe("every reference out of a backed-up table", () => {
+  // A restore into a database whose catalogue is empty must not fail on a link to a table
+  // that is not in the backup. The catalogue is fetched, not backed up, so every foreign
+  // key from a backed-up table to one that is not must be a soft reference.
+  const tableOf = (name: string) =>
+    (Object.values(schema) as unknown[])
+      .filter((x): x is PgTable => is(x, PgTable))
+      .find((t) => getTableConfig(t).name === name);
+
+  it("is either to a table in the backup, or guarded by a soft reference", () => {
+    const backedUp = new Set(BACKUP_TABLES.map((t) => t.name));
+    const unguarded: string[] = [];
+    for (const bt of BACKUP_TABLES) {
+      const table = tableOf(bt.name);
+      expect(table, `${bt.name} is in the schema`).toBeDefined();
+      const guarded = new Set((bt.softRefs ?? []).map((s) => s.column));
+      for (const fk of getTableConfig(table as PgTable).foreignKeys) {
+        const ref = fk.reference();
+        const target = getTableConfig(ref.foreignTable).name;
+        if (backedUp.has(target)) continue;
+        for (const col of ref.columns) {
+          if (!guarded.has(col.name)) unguarded.push(`${bt.name}.${col.name} -> ${target}`);
+        }
+      }
+    }
+    expect(unguarded).toEqual([]);
+  });
+  it("guards the watchlist's followed product like an item's", () => {
+    const wl = BACKUP_TABLES.find((t) => t.name === "watchlist_items")!;
+    expect(restoreSql(wl, ["id", "catalog_product_id"])).toContain(
+      'FROM "catalog_products" x WHERE x."product_id" = r."catalog_product_id"',
+    );
   });
 });
 

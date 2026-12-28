@@ -12,6 +12,12 @@ import {
   chartSnapshotDates,
   weeklySnapshotDates,
 } from "@/lib/calc/portfolio_value";
+import {
+  CHART_RANGES,
+  pointsInRange,
+  toTimeline,
+} from "@/lib/calc/portfolio_chart";
+import { absorbRounding, itemBridges, summarizeBridge } from "@/lib/calc/value_bridge";
 import { convertMinor, type CurrencyCode } from "@/lib/currency";
 import { getRate } from "@/lib/fx";
 import { listItemsWithValuations, type ItemWithValuation } from "./items";
@@ -418,4 +424,109 @@ export async function getPortfolioValueSeries(
       itemsWithPrice,
     };
   });
+}
+
+/**
+ * What made the value change over each range of the dashboard chart (see
+ * `calc/value_bridge.ts`). One entry per distinct start of a range (`fromT`, epoch ms: the
+ * first snapshot with a value, as the chart picks it), in the display currency. The five
+ * parts add up to the change the chart shows for that range. The chart looks an entry up by
+ * the start of the range it is showing.
+ */
+export type ValueBridge = {
+  fromT: number;
+  bought: number;
+  sold: number;
+  market: number;
+  switched: number;
+  coverage: number;
+  /** Items priced from a different source than at the start, and the commonest pair. */
+  switchedCount: number;
+  mostly: string | null;
+};
+
+export async function getValueBridges(
+  displayCurrency: CurrencyCode,
+  series: ReadonlyArray<PortfolioValuePoint>,
+): Promise<ValueBridge[]> {
+  if (series.length < 2) return [];
+  const timeline = toTimeline(series);
+  const end = timeline[timeline.length - 1].t;
+
+  const starts = new Set<number>();
+  for (const r of CHART_RANGES) {
+    const first = pointsInRange(timeline, r.key, end).find(
+      (p) => p.market != null,
+    );
+    if (first && first.t < end) starts.add(first.t);
+  }
+  if (starts.size === 0) return [];
+
+  const [allTxs, allPrices, method] = await Promise.all([
+    db.select().from(transactions),
+    db
+      .select({
+        itemId: marketPrices.itemId,
+        priceCents: marketPrices.priceCents,
+        fetchedAt: marketPrices.fetchedAt,
+        source: marketPrices.source,
+      })
+      .from(marketPrices),
+    getCostMethod(),
+  ]);
+  const txsByItem = new Map<string, typeof allTxs>();
+  const itemCurrencyById = new Map<string, string>();
+  for (const t of allTxs) {
+    const list = txsByItem.get(t.itemId) ?? [];
+    list.push(t);
+    txsByItem.set(t.itemId, list);
+    if (!itemCurrencyById.has(t.itemId)) itemCurrencyById.set(t.itemId, t.currency);
+  }
+  const pricesByItem = new Map<string, typeof allPrices>();
+  for (const p of allPrices) {
+    const list = pricesByItem.get(p.itemId) ?? [];
+    list.push(p);
+    pricesByItem.set(p.itemId, list);
+  }
+
+  const rates = new Map<string, number>();
+  await Promise.all(
+    [...new Set(itemCurrencyById.values())]
+      .filter((c) => c !== displayCurrency)
+      .map(async (from) => {
+        try {
+          rates.set(from, (await getRate(from as CurrencyCode, displayCurrency)).rate);
+        } catch {
+          // No rate: items in that currency are left out of the summary.
+        }
+      }),
+  );
+  const toDisplay = (minor: number, currency: string): number | null => {
+    if (currency === displayCurrency) return minor;
+    const rate = rates.get(currency);
+    return rate == null
+      ? null
+      : convertMinor(minor, currency, displayCurrency, rate);
+  };
+
+  const endValue = series[series.length - 1].marketValue;
+  return [...starts]
+    .sort((a, b) => a - b)
+    .map((fromT) => {
+      const summary = summarizeBridge(
+        itemBridges(
+          new Date(fromT),
+          new Date(end),
+          txsByItem,
+          pricesByItem,
+          itemCurrencyById,
+          method,
+        ),
+        toDisplay,
+      );
+      const startValue = series.find((p) => p.date.getTime() === fromT)?.marketValue;
+      const chartChange =
+        endValue != null && startValue != null ? endValue - startValue : null;
+      return { fromT, ...absorbRounding(summary, chartChange) };
+    });
 }

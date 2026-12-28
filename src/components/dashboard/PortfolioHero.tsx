@@ -6,7 +6,10 @@ import { formatCompactAmount } from "@/lib/currency";
 import type { PortfolioSummary } from "@/lib/calc/portfolio";
 import { ageInHours, formatAge } from "@/lib/calc/relative_time";
 import { STALE_PRICE_HOURS } from "@/lib/calc/attention";
-import type { PortfolioValuePoint } from "@/lib/server/portfolio";
+import type {
+  PortfolioValuePoint,
+  ValueBridge,
+} from "@/lib/server/portfolio";
 
 /**
  * The answer to "how am I doing?" in one glance: a single headline number,
@@ -22,6 +25,7 @@ export function PortfolioHero({
   summary,
   currency,
   series,
+  bridges = [],
   lastPricedAt,
   now,
   realizable = null,
@@ -30,6 +34,8 @@ export function PortfolioHero({
   summary: PortfolioSummary;
   currency: string;
   series: PortfolioValuePoint[];
+  /** What made the value change over each chart range (see the chart). */
+  bridges?: ValueBridge[];
   lastPricedAt: Date | null;
   now: Date;
   /**
@@ -143,7 +149,11 @@ export function PortfolioHero({
       )}
 
       <div className="mt-5 -mx-1">
-        <PortfolioValueChart data={series} currency={currency} />
+        <PortfolioValueChart
+          data={series}
+          currency={currency}
+          bridges={bridges}
+        />
       </div>
 
       {/* Three columns at every width: stacking them on a phone made the

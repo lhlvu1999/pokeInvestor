@@ -43,12 +43,12 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Any
 
-import httpx
 from psycopg import Connection
 
 from poke_pipeline.config import load_settings
 from poke_pipeline.db import connection
 from poke_pipeline.sealed_type import SEALED_TYPE_LABELS, SealedType, sealed_type
+from poke_pipeline.webhook import post_text
 
 log = logging.getLogger(__name__)
 
@@ -304,8 +304,9 @@ def fetch_candidates(conn: Connection[Any]) -> list[Candidate]:
                    l.day AS latest_day, l.cents AS latest_cents,
                    b.cents AS base_cents
               FROM watchlist_items w
-              JOIN items i ON i.id = w.item_id
-              JOIN catalog_products c ON c.product_id = i.catalog_product_id
+              LEFT JOIN items i ON i.id = w.item_id
+              JOIN catalog_products c
+                ON c.product_id = COALESCE(w.catalog_product_id, i.catalog_product_id)
               JOIN catalog_sets s ON s.group_id = c.group_id
               LEFT JOIN LATERAL (
                 SELECT p.day::date AS day, p.market_cents AS cents
@@ -321,7 +322,8 @@ def fetch_candidates(conn: Connection[Any]) -> list[Candidate]:
                    AND p.day > (s.published_on::date + %s - %s)
                  ORDER BY p.day DESC LIMIT 1) b ON true
              WHERE w.stage_alert AND w.stage_alerted_at IS NULL
-               AND w.hit_at IS NULL AND w.item_id IS NOT NULL
+               AND w.hit_at IS NULL
+               AND (w.item_id IS NOT NULL OR w.catalog_product_id IS NOT NULL)
              ORDER BY w.name
             """,
             (LOW_BASE_AGE, LOW_BASE_AGE, LOOKBACK_DAYS + 1),
@@ -364,14 +366,7 @@ def _set_alerted(conn: Connection[Any], ids: list[str]) -> None:
 
 
 def _post(webhook_url: str, text: str) -> bool:
-    try:
-        with httpx.Client(timeout=10.0) as client:
-            r = client.post(webhook_url, json={"text": text, "content": text})
-            r.raise_for_status()
-        return True
-    except Exception as e:
-        log.warning("stage-alerts: webhook POST failed: %s", e)
-        return False
+    return post_text(webhook_url, text, who="stage-alerts")
 
 
 @dataclass(frozen=True)

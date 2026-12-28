@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
   FAILING_CHUNKS_BEFORE_STOP,
+  describeRun,
   runRefresh,
   runSucceeded,
   withCooledDown,
   type ChunkResult,
   type RefreshOutcome,
+  type RefreshSummary,
   type RunOptions,
 } from "./refresh_run";
 
@@ -173,5 +175,71 @@ describe("withCooledDown", () => {
   it("leaves the rest of the summary alone", async () => {
     const base = await runRefresh([], async () => ({ ok: true, data: [] }), opts());
     expect(withCooledDown(base, 0)).toEqual(base);
+  });
+});
+
+describe("describeRun", () => {
+  const base: RefreshSummary = {
+    considered: 136,
+    attempted: 100,
+    saved: 90,
+    skipped: 0,
+    noData: 0,
+    errors: 0,
+    cooldown: 36,
+    held: 0,
+    stopped: null,
+    firstError: null,
+    problems: [],
+    durationMs: 61_000,
+  };
+
+  it("says what was done and how long it took", () => {
+    expect(describeRun({ ...base, problems: [] })).toEqual([
+      "136 held items considered: 90 priced, 36 priced within the last hour, left as they were.",
+      "Took 61 s.",
+    ]);
+  });
+  it("counts every kind of outcome and lists the items that need a look", () => {
+    const lines = describeRun({
+      ...base,
+      skipped: 1,
+      noData: 2,
+      errors: 1,
+      held: 1,
+      firstError: "eBay Browse failed (HTTP 429)",
+      problems: [
+        { name: "Psyduck slab", status: "no_data", message: "Not enough comparable eBay listings." },
+        { name: "Eevee slab", status: "skipped", message: null },
+      ],
+      durationMs: 4_200,
+    });
+    expect(lines[0]).toBe(
+      "136 held items considered: 90 priced, 36 priced within the last hour, left as they were, " +
+        "1 held for review (a big jump), 1 estimate too uncertain to keep, 2 with too few listings, 1 failed.",
+    );
+    expect(lines).toContain("First error: eBay Browse failed (HTTP 429)");
+    expect(lines).toContain("  no data: Psyduck slab (Not enough comparable eBay listings.)");
+    expect(lines).toContain("  skipped: Eevee slab");
+    expect(lines.at(-1)).toBe("Took 4.2 s.");
+  });
+  it("says why a run stopped early", () => {
+    expect(describeRun({ ...base, stopped: "budget" })).toContain(
+      "Stopped early: it ran out of its time budget, so the rest will be done next time.",
+    );
+    expect(describeRun({ ...base, stopped: "failing", firstError: "no keys" })).toEqual(
+      expect.arrayContaining([
+        "Stopped: several items in a row failed, so the keys or the service are probably down.",
+        "First error: no keys",
+      ]),
+    );
+  });
+  it("does not repeat a first error when nothing failed", () => {
+    expect(describeRun({ ...base, firstError: "old news" }).join("\n")).not.toContain("First error");
+  });
+  it("uses the singular for one item", () => {
+    expect(describeRun({ ...base, considered: 1, saved: 1, cooldown: 0 })[0]).toBe(
+      "1 held item considered: 1 priced.",
+    );
   });
 });

@@ -42,6 +42,12 @@ type Props = {
    * used by "save & add another" to start the next entry.
    */
   focusSignal?: number;
+  /**
+   * With a focus signal: put the cursor back in the box but leave the list closed until the
+   * person types or clicks, so it does not cover the fields below while they fill them in
+   * (the bundle form adds many products in a row).
+   */
+  quietRefocus?: boolean;
 };
 
 const MAX_HITS = 8;
@@ -52,6 +58,7 @@ export function ItemPicker({
   onChange,
   locked,
   focusSignal = 0,
+  quietRefocus = false,
 }: Props) {
   const toast = useToast();
   const [q, setQ] = useState("");
@@ -84,9 +91,14 @@ export function ItemPicker({
     setQ("");
     setOpen(false);
   }
+  // Set just before a programmatic focus, so the focus handler can tell it from a click.
+  const quietFocus = useRef(false);
   useEffect(() => {
-    if (focusSignal > 0) inputRef.current?.focus();
-  }, [focusSignal]);
+    if (focusSignal > 0) {
+      quietFocus.current = quietRefocus;
+      inputRef.current?.focus();
+    }
+  }, [focusSignal, quietRefocus]);
 
   const hits = useMemo(() => {
     const term = q.trim().toLowerCase();
@@ -213,7 +225,14 @@ export function ItemPicker({
           // Typing clears any locked selection so the user can pick fresh.
           if (value) onChange("");
         }}
-        onFocus={() => setOpen(true)}
+        onFocus={() => {
+          if (quietFocus.current) {
+            quietFocus.current = false;
+            return;
+          }
+          setOpen(true);
+        }}
+        onClick={() => setOpen(true)}
         onKeyDown={onKeyDown}
         autoComplete="off"
         spellCheck={false}

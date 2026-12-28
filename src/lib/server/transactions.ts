@@ -22,6 +22,7 @@ import {
 } from "@/lib/currency";
 import { storedExitReason } from "@/lib/calc/exit_reason";
 import { checkDateMoves } from "@/lib/calc/bulk_date";
+import { checkRows, type DupTx, type RowCheck } from "@/lib/calc/import_dupes";
 import { daysLeft, purgeBefore } from "@/lib/calc/recently_deleted";
 import type { ActionResult } from "./items";
 import { applyCatalogPrices } from "./tcg_prices";
@@ -394,7 +395,10 @@ export async function createTransactionsBulk(
       if (cached) {
         itemId = cached;
       } else {
-        const created = await createItem({ name: row.itemName, autoLink: true });
+        const created = await createItem({
+          name: row.itemName,
+          autoLink: true,
+        });
         if (!created.ok) {
           result.errors.push({ row: i + 1, message: created.error });
           continue;
@@ -423,6 +427,85 @@ export async function createTransactionsBulk(
   revalidatePath("/history");
   revalidatePath("/items");
   return { ok: true, data: result };
+}
+
+/** A pasted row that is not in your history (or could not be checked). */
+const NO_MATCH = (): RowCheck => ({
+  match: "new",
+  matched: [false],
+  lotId: undefined,
+});
+
+/**
+ * For each row of a pasted batch, whether it is already in your history: the same product, buy or
+ * sell, units, amount and calendar day as a transaction you have (see `calc/import_dupes`), matched
+ * one to one. Read-only, so the paste preview can leave repeats out. A row whose amount cannot be
+ * read, or with no item yet, is not a repeat.
+ */
+export async function findBulkDuplicates(
+  rows: BulkTransactionInput[],
+): Promise<ActionResult<RowCheck[]>> {
+  const ids = [...new Set(rows.flatMap((r) => (r.itemId ? [r.itemId] : [])))];
+  const names = new Map<string, string>();
+  if (ids.length > 0) {
+    const found = await db
+      .select({ id: items.id, name: items.name })
+      .from(items)
+      .where(inArray(items.id, ids));
+    for (const f of found) names.set(f.id, f.name);
+  }
+  const currencies = [
+    ...new Set(rows.map((r) => (r.currency ?? "").toUpperCase())),
+  ].filter((c) => isSupportedCurrency(c));
+  if (currencies.length === 0) {
+    return { ok: true, data: rows.map(() => NO_MATCH()) };
+  }
+  const existing = await db
+    .select({
+      itemName: items.name,
+      type: transactions.type,
+      quantity: transactions.quantity,
+      amountMinor: transactions.finalValueCents,
+      occurredAt: transactions.occurredAt,
+      lotId: transactions.lotId,
+    })
+    .from(transactions)
+    .innerJoin(items, eq(transactions.itemId, items.id))
+    .where(inArray(transactions.currency, currencies));
+
+  // A row is checked as a one-transaction row; one that cannot be read is left out of the check.
+  const checkable: { index: number; itemName: string; tx: DupTx }[] = [];
+  rows.forEach((r, index) => {
+    const currency = (r.currency ?? "").toUpperCase();
+    const itemName = r.itemId ? names.get(r.itemId) : undefined;
+    const when = new Date(r.occurredAt);
+    if (
+      !itemName ||
+      !isSupportedCurrency(currency) ||
+      Number.isNaN(when.getTime())
+    )
+      return;
+    let amountMinor: number;
+    try {
+      amountMinor = parseAmountLoose(r.finalValue, currency);
+    } catch {
+      return;
+    }
+    checkable.push({
+      index,
+      itemName,
+      tx: { type: r.type, quantity: r.quantity, amountMinor, occurredAt: when },
+    });
+  });
+  const checks = checkRows(
+    checkable.map((c) => ({ itemName: c.itemName, transactions: [c.tx] })),
+    existing,
+  );
+  const out = rows.map(() => NO_MATCH());
+  checkable.forEach((c, i) => {
+    out[c.index] = checks[i];
+  });
+  return { ok: true, data: out };
 }
 
 /**

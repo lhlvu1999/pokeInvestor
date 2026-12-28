@@ -18,6 +18,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from poke_pipeline import stage_alerts as sa
+from poke_pipeline import webhook
 from poke_pipeline.stage_alerts import (
     Candidate,
     Low,
@@ -310,5 +311,5 @@ def test_post_returns_false_on_http_error() -> None:
     client = MagicMock()
     client.__enter__.return_value = client
     client.post.return_value.raise_for_status.side_effect = RuntimeError("boom")
-    with patch.object(sa.httpx, "Client", return_value=client):
+    with patch.object(webhook.httpx, "Client", return_value=client):
         assert sa._post("http://hook", "hi") is False

@@ -11,6 +11,12 @@
 export type PricePoint = {
   fetchedAt: Date;
   priceCents: number;
+  /**
+   * Where the price came from ("ebay", "tcgplayer", "snkrdunk", "manual", ...), when the
+   * caller knows. Two prices from different sources are two different ways of estimating
+   * the same thing, so the gap between them is not a market move (see `price_source.ts`).
+   */
+  source?: string;
 };
 
 export type PriceChange = {

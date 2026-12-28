@@ -37,14 +37,27 @@ export type AttentionInput = {
   /** Newest market-price snapshot across held items, null if none exist. */
   latestPriceAt: Date | null;
   sell: { count: number; names: string[] };
+  /**
+   * Held items whose own price is a week old or more, while the refresh itself is running
+   * (see calc/stale_prices): `names` are the oldest first, `worth` is what they are worth at
+   * those old prices, and `oldestDays` the age of the oldest.
+   */
+  oldPrices?: { count: number; names: string[]; worth: number; oldestDays: number };
   /** Automated prices that moved a lot and are waiting for you to approve or reject them. */
   priceHolds?: { count: number; names: string[] };
+  /** Held slabs whose SNKRDUNK link looks like the wrong card (a different card number). */
+  snkrdunkLinks?: { count: number; names: string[] };
+  /**
+   * The creator-video feed has gone quiet (see calc/insight_feed): the sell signals and
+   * the watchlist's sentiment are built from it, and fade out when it stops.
+   */
+  creatorFeed?: { title: string; detail: string } | null;
   /** Held items whose market price has reached their sell target. */
   sellTargets?: { count: number; names: string[] };
   /** Held items whose market price has fallen to or below their price floor. */
   floorHits?: { count: number; names: string[] };
   watchlist: { count: number; names: string[] };
-  /** Watched SNKRDUNK cards whose lowest ask is at or below your buy target. */
+  /** Watched cards (SNKRDUNK) and sealed products (catalogue) whose price is at or below your buy target. */
   watchTargets?: { count: number; names: string[] };
   /** Entries that look like slips (see calc/data_checks). */
   dataChecks?: { count: number; freeSales: number };
@@ -75,8 +88,11 @@ export function buildAttentionItems(input: AttentionInput): AttentionItem[] {
     pending,
     unpriced,
     latestPriceAt,
+    oldPrices,
     priceHolds,
+    snkrdunkLinks,
     sell,
+    creatorFeed,
     sellTargets,
     floorHits,
     watchlist,
@@ -121,6 +137,22 @@ export function buildAttentionItems(input: AttentionInput): AttentionItem[] {
     });
   }
 
+  // 2'. The refresh is running but a few items are never updated: their last price is
+  //     counted at full value, however old it is. (Skipped when every price is old: the
+  //     row above already says that.)
+  const everythingStale =
+    latestPriceAt != null && ageInHours(latestPriceAt, now) >= STALE_PRICE_HOURS;
+  if (oldPrices && oldPrices.count > 0 && !everythingStale) {
+    items.push({
+      key: "old-item-prices",
+      tone: "info",
+      title: `${oldPrices.count} held ${plural(oldPrices.count, "item has", "items have")} a price over a week old`,
+      detail: `${nameList(oldPrices.names, oldPrices.count)} (oldest ${oldPrices.oldestDays}d) · ${formatMoney(oldPrices.worth)} counted at those prices`,
+      href: "/items?status=old-price",
+      cta: "Review",
+    });
+  }
+
   // 2a. A price jumped so much that it was not used. Until someone looks, the item
   //     keeps its old price, which may be the wrong one.
   if (priceHolds && priceHolds.count > 0) {
@@ -131,6 +163,18 @@ export function buildAttentionItems(input: AttentionInput): AttentionItem[] {
       detail: `${nameList(priceHolds.names, priceHolds.names.length)}: moved a lot since the last price, so not used yet`,
       href: "/items/held-prices",
       cta: "Review",
+    });
+  }
+
+  // 2b. A slab linked to the wrong SNKRDUNK card is priced as another card.
+  if (snkrdunkLinks && snkrdunkLinks.count > 0) {
+    items.push({
+      key: "snkrdunk-links",
+      tone: "warn",
+      title: `${snkrdunkLinks.count} ${plural(snkrdunkLinks.count, "slab", "slabs")} may be linked to the wrong SNKRDUNK card`,
+      detail: `${nameList(snkrdunkLinks.names, snkrdunkLinks.count)}: the card number differs, so the price may be for another card`,
+      href: "/items/snkrdunk",
+      cta: "Check",
     });
   }
 
@@ -187,7 +231,8 @@ export function buildAttentionItems(input: AttentionInput): AttentionItem[] {
         backup.daysSince === null
           ? "No backup of your data yet"
           : `Last backup was ${backup.daysSince} days ago`,
-      detail: "Everything is stored in one database on this machine",
+      detail:
+        "Everything is stored in one database on this machine. Run npm run backup, or download one in Settings",
       href: "/settings#backup",
       cta: "Back up",
     });
@@ -213,10 +258,23 @@ export function buildAttentionItems(input: AttentionInput): AttentionItem[] {
     items.push({
       key: "watch-targets",
       tone: "good",
-      title: `${watchTargets.count} watched ${plural(watchTargets.count, "card is", "cards are")} at your buy target`,
+      title: `${watchTargets.count} watched ${plural(watchTargets.count, "item is", "items are")} at your buy target`,
       detail: nameList(watchTargets.names, watchTargets.count),
       href: "/watchlist",
       cta: "Open",
+    });
+  }
+
+  // 3b. The signals below are built from creator videos. If nobody is reading new ones
+  //     they do not turn wrong, they fade: say so before they are trusted or missed.
+  if (creatorFeed) {
+    items.push({
+      key: "creator-feed",
+      tone: "info",
+      title: creatorFeed.title,
+      detail: creatorFeed.detail,
+      href: "/sources",
+      cta: "Open sources",
     });
   }
 

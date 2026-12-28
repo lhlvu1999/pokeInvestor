@@ -18,8 +18,9 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-import httpx
 from psycopg import Connection
+
+from poke_pipeline.webhook import post_text
 
 log = logging.getLogger(__name__)
 
@@ -210,17 +211,12 @@ def send_mention_alerts(
         lines.extend(wl_lines)
 
     text = "\n".join(lines)
-    payload = {"text": text, "content": text}  # slack + discord compat
 
-    try:
-        with httpx.Client(timeout=10.0) as client:
-            r = client.post(webhook_url, json=payload)
-            r.raise_for_status()
+    # A broken webhook never fails the pipeline: post_text returns False and logs why.
+    if post_text(webhook_url, text, who=f"alerts (video {video_id})"):
         log.info(
             "alerts: posted %d held + %d watchlist mention(s) for video %s",
             len(held_lines),
             len(wl_lines),
             video_id,
         )
-    except Exception as e:  # pragma: no cover — defensive
-        log.warning("alerts: webhook POST failed for video %s: %s", video_id, e)

@@ -22,6 +22,7 @@ import {
   type PricePoint,
 } from "@/lib/calc/price_history";
 import { pickMovers } from "@/lib/calc/movers";
+import { sameSourceHistory } from "@/lib/calc/price_source";
 import type { ConvertedItemValues } from "@/lib/calc/portfolio";
 import { convertMinor, type CurrencyCode } from "@/lib/currency";
 import { getRate } from "@/lib/fx";
@@ -109,6 +110,7 @@ export async function getPriceAnalytics(
       priceCents: marketPrices.priceCents,
       currency: marketPrices.currency,
       fetchedAt: marketPrices.fetchedAt,
+      source: marketPrices.source,
     })
     .from(marketPrices);
 
@@ -116,7 +118,11 @@ export async function getPriceAnalytics(
   const currencyByItem = new Map<string, string>();
   for (const p of allPrices) {
     const list = historyByItem.get(p.itemId) ?? [];
-    list.push({ fetchedAt: p.fetchedAt, priceCents: p.priceCents });
+    list.push({
+      fetchedAt: p.fetchedAt,
+      priceCents: p.priceCents,
+      source: p.source,
+    });
     historyByItem.set(p.itemId, list);
     if (!currencyByItem.has(p.itemId)) currencyByItem.set(p.itemId, p.currency);
   }
@@ -179,7 +185,9 @@ export async function getPriceAnalytics(
       unrealizedDisplay,
       unrealizedPct:
         costBasisDisplay > 0 ? marketValueDisplay / costBasisDisplay - 1 : null,
-      change: changeOverDays(history, MOVER_WINDOW_DAYS),
+      // Only prices measured the way the latest one is: a slab priced from eBay for months
+      // and from SNKRDUNK today has not "fallen 50%", its method changed.
+      change: changeOverDays(sameSourceHistory(history), MOVER_WINDOW_DAYS),
       snapshotCount: seriesBounds(history)?.count ?? 0,
       lastPricedAt: latest.fetchedAt,
       nativeCurrency,
@@ -217,6 +225,7 @@ export async function getItemPriceHistory(
       priceCents: marketPrices.priceCents,
       currency: marketPrices.currency,
       fetchedAt: marketPrices.fetchedAt,
+      source: marketPrices.source,
     })
     .from(marketPrices)
     .where(eq(marketPrices.itemId, itemId))
@@ -226,6 +235,7 @@ export async function getItemPriceHistory(
     points: rows.map((r) => ({
       fetchedAt: r.fetchedAt,
       priceCents: r.priceCents,
+      source: r.source,
     })),
     currency: rows[0]?.currency ?? null,
   };

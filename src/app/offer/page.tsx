@@ -4,6 +4,11 @@ import { Card } from "@/components/ui";
 import { getCurrencyMeta } from "@/lib/currency";
 import { listItemsWithValuations } from "@/lib/server/items";
 import { getDisplayCurrency } from "@/lib/server/settings";
+import { getSaleGaps } from "@/lib/server/sale_gaps";
+import { safe } from "@/lib/server/safe";
+import { usualSaleRatio } from "@/lib/calc/offer_hint";
+import { heldPositions } from "@/lib/calc/range_now";
+import { getRangesNow } from "@/lib/server/range_now";
 import { OfferBuilder, type OfferRow } from "./OfferBuilder";
 
 /**
@@ -13,9 +18,15 @@ import { OfferBuilder, type OfferRow } from "./OfferBuilder";
  * percentage of — and the page says how many were left out and why.
  */
 export default async function OfferPage() {
-  const [all, displayCurrency] = await Promise.all([
+  const [all, displayCurrency, usual] = await Promise.all([
     listItemsWithValuations(),
     getDisplayCurrency(),
+    // Optional: without it the sheet simply has no hint about your usual percentage.
+    safe(
+      "usual sale percentage",
+      async () => usualSaleRatio((await getSaleGaps()).samples),
+      null,
+    ),
   ]);
 
   const now = new Date();
@@ -43,9 +54,46 @@ export default async function OfferPage() {
       marketUnit: latestPrice.priceCents,
       priceAt: latestPrice.fetchedAt.getTime(),
       avgCost: valuation.avgCostCents,
+      position: null,
     });
   }
   rows.sort((a, b) => b.marketUnit * b.held - a.marketUnit * a.held);
+
+  // Where each offered product's price stands in its last 90 days (private: never on the buyer's
+  // sheet). Optional, so a failure just leaves the rows without a position.
+  const productOf = new Map(
+    all.map(({ item }) => [item.id, item.catalogProductId] as const),
+  );
+  const positions = await safe(
+    "offer price ranges",
+    async () => {
+      const ranges = await getRangesNow(
+        rows.flatMap((r) => {
+          const id = productOf.get(r.id);
+          return id != null ? [id] : [];
+        }),
+      );
+      return new Map(
+        heldPositions(
+          rows.map((r) => ({
+            itemId: r.id,
+            name: r.name,
+            imageUrl: r.imageUrl,
+            productId: productOf.get(r.id) ?? null,
+            quantity: r.held,
+            // Every row on the sheet has a market price: the ones without are left off it.
+            hasPrice: true,
+            marketValue: r.marketUnit * r.held,
+            unrealized: 0,
+          })),
+          ranges,
+          now,
+        ).rows.map((h) => [h.itemId, h.position] as const),
+      );
+    },
+    new Map<string, number>(),
+  );
+  for (const r of rows) r.position = positions.get(r.id) ?? null;
 
   return (
     <div className="flex flex-col gap-5">
@@ -68,6 +116,7 @@ export default async function OfferPage() {
           currency={displayCurrency}
           exponent={getCurrencyMeta(displayCurrency).exponent}
           now={now.getTime()}
+          usual={usual}
           unpricedCount={unpriced}
           otherCurrencyCount={otherCurrency}
         />

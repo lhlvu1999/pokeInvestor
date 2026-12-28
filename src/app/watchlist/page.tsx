@@ -7,7 +7,7 @@ import { items as itemsTable } from "@/db/schema";
 import { Card, EmptyState } from "@/components/ui";
 import { Money } from "@/components/Money";
 import { getDisplayCurrency } from "@/lib/server/settings";
-import { listWatchlist } from "@/lib/server/watchlist";
+import { listWatchlist, type CatalogWatch } from "@/lib/server/watchlist";
 import { getStageInfos, type StageInfo } from "@/lib/server/watchlist_stage";
 import { StageAlertToggle } from "./StageAlertToggle";
 import { ageLabel } from "@/lib/calc/lifecycle";
@@ -24,6 +24,9 @@ import { changeLabel } from "@/lib/calc/set_list";
 import { AddWatchlistForm, type ExistingItem } from "./AddWatchlistForm";
 import { WatchlistRowActions } from "./WatchlistRowActions";
 import { WatchAskRefreshButton, WatchSnkrdunkEditor } from "./WatchSnkrdunk";
+import { WatchCatalogEditor } from "./WatchCatalog";
+import { getCatalogHistories } from "@/lib/server/watch_catalog";
+import { buildSpark, type SparkPoint } from "@/lib/calc/sparkline";
 
 function daysAgo(d: Date | null): string {
   if (!d) return "—";
@@ -58,6 +61,141 @@ function askSummary(entry: WatchlistItem, now: Date) {
   return { standing, gap: standingText(standing) };
 }
 
+/** Where a followed product's TCGplayer market price stands against the target. */
+function catalogSummary(
+  entry: WatchlistItem,
+  catalog: CatalogWatch,
+  now: Date,
+) {
+  const standing = watchStanding({
+    targetCents: entry.targetBuyPriceCents,
+    targetCurrency: entry.currency,
+    askCents: catalog.marketCents,
+    askCurrency: catalog.marketCents != null ? ASK_CURRENCY : null,
+    askAt: catalog.day,
+    now,
+  });
+  return { standing, gap: standingText(standing) };
+}
+
+/** A sealed product followed in the catalogue: TCGplayer's market price, kept daily. */
+function CatalogPriceCell({
+  entry,
+  catalog,
+  now,
+  history,
+}: {
+  entry: WatchlistItem;
+  catalog: CatalogWatch;
+  now: Date;
+  /** The last 90 days of the market price, oldest first. */
+  history: SparkPoint[];
+}) {
+  if (catalog.marketCents == null || catalog.day == null) {
+    return (
+      <span className="text-zinc-400">
+        no TCGplayer price for this product yet
+      </span>
+    );
+  }
+  const { standing, gap } = catalogSummary(entry, catalog, now);
+  const spark = buildSpark(history, {
+    width: 132,
+    height: 36,
+    pad: 3,
+    target: entry.targetBuyPriceCents,
+  });
+  const change =
+    catalog.marketCents30dAgo != null && catalog.marketCents30dAgo > 0
+      ? catalog.marketCents / catalog.marketCents30dAgo - 1
+      : null;
+  return (
+    <div className="flex flex-col items-end gap-0.5">
+      <span
+        className={`text-sm tabular-nums ${
+          standing.state === "reached"
+            ? "text-emerald-600 dark:text-emerald-400 font-medium"
+            : ""
+        }`}
+      >
+        {formatAmount(catalog.marketCents, ASK_CURRENCY)}
+      </span>
+      {gap && (
+        <span
+          className={
+            standing.state === "reached"
+              ? "text-emerald-600 dark:text-emerald-400"
+              : "text-zinc-500"
+          }
+        >
+          {gap}
+        </span>
+      )}
+      {standing.state === "stale" && (
+        <span className="text-amber-700 dark:text-amber-400">
+          price is {standing.ageDays}d old
+        </span>
+      )}
+      <span className="text-zinc-500">
+        TCGplayer market · {catalog.day.toISOString().slice(0, 10)}
+      </span>
+      {catalog.lowCents != null && catalog.lowCents > 0 && (
+        <span className="text-zinc-500">
+          lowest listing {formatAmount(catalog.lowCents, ASK_CURRENCY)}
+        </span>
+      )}
+      {change != null && (
+        <span className="text-zinc-500">{changeLabel(change)} in 30 days</span>
+      )}
+      {spark && (
+        <div className="mt-1 flex flex-col items-end gap-0.5">
+          <svg
+            width="132"
+            height="36"
+            viewBox="0 0 132 36"
+            role="img"
+            aria-label={`Market price over the last ${history.length} readings, from ${formatAmount(spark.low.cents, ASK_CURRENCY)} to ${formatAmount(spark.high.cents, ASK_CURRENCY)}`}
+            className="text-zinc-500 dark:text-zinc-400"
+          >
+            {spark.targetY != null && (
+              <line
+                x1="0"
+                x2="132"
+                y1={spark.targetY}
+                y2={spark.targetY}
+                stroke="currentColor"
+                strokeDasharray="3 3"
+                className="text-emerald-600 dark:text-emerald-400"
+                strokeWidth="1"
+              />
+            )}
+            <path
+              d={spark.path}
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.5"
+            />
+            <circle
+              cx={spark.last.x}
+              cy={spark.last.y}
+              r="2.2"
+              fill="currentColor"
+            />
+          </svg>
+          <span className="text-zinc-500">
+            {spark.from.slice(5)} to {spark.to.slice(5)}:{" "}
+            {formatAmount(spark.low.cents, ASK_CURRENCY)} to{" "}
+            {formatAmount(spark.high.cents, ASK_CURRENCY)}
+          </span>
+          {entry.targetBuyPriceCents != null && spark.targetY == null && (
+            <span className="text-zinc-500">target is off this range</span>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** A target in dollars for an input box: "120", "120.50"; "" when none is set in dollars. */
 function targetInDollars(cents: number | null, currency: string): string {
   if (cents == null || currency !== ASK_CURRENCY) return "";
@@ -78,6 +216,9 @@ export default async function WatchlistPage() {
     () => new Map<string, StageInfo>(),
   );
   const now = new Date();
+  const histories = await getCatalogHistories(
+    rows.flatMap((r) => (r.catalog ? [r.catalog.productId] : [])),
+  ).catch(() => new Map<number, SparkPoint[]>());
 
   return (
     <div className="flex flex-col gap-6 max-w-5xl">
@@ -120,9 +261,9 @@ export default async function WatchlistPage() {
                       </th>
                       <th
                         className="px-4 py-2 text-right font-medium"
-                        title="The lowest ask on SNKRDUNK for cards you track there"
+                        title="The lowest ask on SNKRDUNK for cards you track there, or TCGplayer's market price for sealed products you follow in the catalogue"
                       >
-                        SNKRDUNK ask
+                        Price now
                       </th>
                       <th
                         className="px-4 py-2 text-right font-medium"
@@ -148,6 +289,7 @@ export default async function WatchlistPage() {
                         bearish,
                         neutral,
                         lastMentionedAt,
+                        catalog,
                       }) => (
                         <tr
                           key={entry.id}
@@ -174,7 +316,8 @@ export default async function WatchlistPage() {
                             )}
                             {(() => {
                               const st = stages.get(entry.id);
-                              const canFire = st?.kind != null && st.low != null;
+                              const canFire =
+                                st?.kind != null && st.low != null;
                               return (
                                 <div className="mt-1 flex flex-col gap-1">
                                   {st && st.ageDays != null && (
@@ -191,7 +334,7 @@ export default async function WatchlistPage() {
                                           : "No comparison for this kind of product."}
                                     </div>
                                   )}
-                                  {entry.itemId && (
+                                  {(entry.itemId || entry.catalogProductId) && (
                                     <StageAlertToggle
                                       entryId={entry.id}
                                       on={entry.stageAlert}
@@ -200,8 +343,9 @@ export default async function WatchlistPage() {
                                   )}
                                   {entry.stageAlert && !canFire && (
                                     <div className="text-[11px] text-amber-700 dark:text-amber-400">
-                                      This alert can&apos;t fire: it needs an item
-                                      linked to the catalogue, of a kind with a usual low.
+                                      This alert can&apos;t fire: it needs a
+                                      catalogue product (followed here, or on a
+                                      linked item) of a kind with a usual low.
                                     </div>
                                   )}
                                   {entry.stageAlertedAt && (
@@ -212,23 +356,62 @@ export default async function WatchlistPage() {
                                 </div>
                               );
                             })()}
-                            <WatchSnkrdunkEditor
-                              entryId={entry.id}
-                              entryName={entry.name}
-                              tracked={
-                                entry.snkrdunkId
-                                  ? {
-                                      cardId: entry.snkrdunkId,
-                                      grade: entry.snkrdunkGrade,
-                                      title: entry.snkrdunkTitle,
-                                    }
-                                  : null
-                              }
-                              targetUsd={targetInDollars(
-                                entry.targetBuyPriceCents,
-                                entry.currency,
-                              )}
-                            />
+                            {entry.snkrdunkId == null && (
+                              <WatchCatalogEditor
+                                entryId={entry.id}
+                                entryName={entry.name}
+                                followed={
+                                  catalog
+                                    ? {
+                                        productId: catalog.productId,
+                                        name: catalog.name,
+                                        setName: catalog.setName,
+                                      }
+                                    : null
+                                }
+                                targetUsd={targetInDollars(
+                                  entry.targetBuyPriceCents,
+                                  entry.currency,
+                                )}
+                                marketCents={catalog?.marketCents ?? null}
+                                history={
+                                  catalog
+                                    ? (histories.get(catalog.productId) ?? [])
+                                    : []
+                                }
+                              />
+                            )}
+                            {entry.catalogProductId == null && (
+                              <WatchSnkrdunkEditor
+                                entryId={entry.id}
+                                entryName={entry.name}
+                                tracked={
+                                  entry.snkrdunkId
+                                    ? {
+                                        cardId: entry.snkrdunkId,
+                                        grade: entry.snkrdunkGrade,
+                                        title: entry.snkrdunkTitle,
+                                      }
+                                    : null
+                                }
+                                targetUsd={targetInDollars(
+                                  entry.targetBuyPriceCents,
+                                  entry.currency,
+                                )}
+                              />
+                            )}
+                            {catalog?.marketCents != null && (
+                              <div className="sm:hidden mt-1 text-[11px] font-medium">
+                                TCGplayer{" "}
+                                {formatAmount(
+                                  catalog.marketCents,
+                                  ASK_CURRENCY,
+                                )}
+                                {catalogSummary(entry, catalog, now).gap
+                                  ? ` · ${catalogSummary(entry, catalog, now).gap}`
+                                  : ""}
+                              </div>
+                            )}
                             {entry.snkrdunkId && entry.askCents != null && (
                               // The ask has its own column; on a phone that column is off
                               // to the side, so say the one thing that matters here too.
@@ -256,6 +439,18 @@ export default async function WatchlistPage() {
                           </td>
                           <td className="px-4 py-2.5 text-right text-xs min-w-[9rem]">
                             {(() => {
+                              if (catalog) {
+                                return (
+                                  <CatalogPriceCell
+                                    entry={entry}
+                                    catalog={catalog}
+                                    now={now}
+                                    history={
+                                      histories.get(catalog.productId) ?? []
+                                    }
+                                  />
+                                );
+                              }
                               if (!entry.snkrdunkId) {
                                 return <span className="text-zinc-400">—</span>;
                               }

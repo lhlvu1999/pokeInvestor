@@ -57,6 +57,8 @@ export type ChangesData = {
   value: {
     impact: number;
     moved: number;
+    /** Items whose price now comes from a different source (not counted in `impact`). */
+    switched: { count: number; impact: number; mostly: string | null };
     notRefreshed: number;
     noBaseline: number;
     unpriced: number;
@@ -107,6 +109,7 @@ export async function getChanges(
             priceCents: marketPrices.priceCents,
             currency: marketPrices.currency,
             fetchedAt: marketPrices.fetchedAt,
+            source: marketPrices.source,
           })
           .from(marketPrices)
           .where(inArray(marketPrices.itemId, priceIds))
@@ -115,7 +118,11 @@ export async function getChanges(
   const priceCurrencyByItem = new Map<string, string>();
   for (const p of priceRows) {
     const list = historyByItem.get(p.itemId) ?? [];
-    list.push({ fetchedAt: p.fetchedAt, priceCents: p.priceCents });
+    list.push({
+      fetchedAt: p.fetchedAt,
+      priceCents: p.priceCents,
+      source: p.source,
+    });
     historyByItem.set(p.itemId, list);
     priceCurrencyByItem.set(p.itemId, p.currency);
   }
@@ -273,6 +280,7 @@ export async function getChanges(
     value: {
       impact: value.impact,
       moved: value.moved,
+      switched: value.switched,
       notRefreshed: value.notRefreshed,
       noBaseline: value.noBaseline,
       unpriced: value.unpriced,

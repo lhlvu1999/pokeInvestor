@@ -49,7 +49,20 @@ export const BACKUP_TABLES: readonly BackupTable[] = [
   { name: "deleted_transactions", label: "Recently deleted", pk: ["id"] },
   { name: "market_prices", label: "Price history", pk: ["id"] },
   { name: "item_images", label: "Uploaded pictures", pk: ["item_id"] },
-  { name: "watchlist_items", label: "Watchlist", pk: ["id"] },
+  {
+    name: "watchlist_items",
+    label: "Watchlist",
+    pk: ["id"],
+    // A followed sealed product: restored only if the catalogue has it (a fresh database
+    // may not have synced yet), otherwise the entry comes back without the link.
+    softRefs: [
+      {
+        column: "catalog_product_id",
+        table: "catalog_products",
+        refColumn: "product_id",
+      },
+    ],
+  },
   { name: "app_settings", label: "Settings", pk: ["key"] },
   { name: "fx_rates", label: "Exchange rates", pk: ["base", "quote"] },
 ];

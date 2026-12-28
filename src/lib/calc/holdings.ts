@@ -70,7 +70,10 @@ type TxInput = Pick<
   | "lotId"
   | "status"
   | "shippingCents"
->;
+> & {
+  /** Why a sale removed stock (gifted, lost, opened); null or missing for a normal sale. */
+  exitReason?: string | null;
+};
 
 /**
  * How sells are matched against purchases to decide what a sold unit cost.
@@ -176,7 +179,12 @@ type InventoryEntry = {
   qty: number;
   cost: number;
   lotId: string | null;
+  /** When the purchase these units came from was made. */
+  boughtAt: Date;
 };
+
+/** Units a sale took from one purchase: when that purchase was made, and how many. */
+type SoldPiece = { boughtAt: Date; qty: number };
 
 /**
  * Replay transactions chronologically into a single inventory queue.
@@ -196,7 +204,9 @@ function replayInventory(
   method: CostMethod,
 ): {
   queue: InventoryEntry[];
-  events: { sellTx: TxInput; consumed: number }[];
+  events: { sellTx: TxInput; consumed: number; pieces: SoldPiece[] }[];
+  /** Purchases paid for but not yet received. */
+  pending: { boughtAt: Date; qty: number; cost: number }[];
   realized: number;
   totalBought: number;
   totalSold: number;
@@ -206,7 +216,9 @@ function replayInventory(
   totalShipping: number;
 } {
   const queue: InventoryEntry[] = [];
-  const events: { sellTx: TxInput; consumed: number }[] = [];
+  const events: { sellTx: TxInput; consumed: number; pieces: SoldPiece[] }[] =
+    [];
+  const pending: { boughtAt: Date; qty: number; cost: number }[] = [];
   let realized = 0;
   let totalBought = 0;
   let totalSold = 0;
@@ -223,12 +235,18 @@ function replayInventory(
       if (tx.status === "pending") {
         pendingQty += tx.quantity;
         pendingCost += tx.finalValueCents;
+        pending.push({
+          boughtAt: tx.occurredAt,
+          qty: tx.quantity,
+          cost: tx.finalValueCents,
+        });
         continue;
       }
       queue.push({
         qty: tx.quantity,
         cost: tx.finalValueCents,
         lotId: tx.lotId,
+        boughtAt: tx.occurredAt,
       });
       continue;
     }
@@ -241,11 +259,13 @@ function replayInventory(
             .filter((e) => e.lotId === tx.lotId)
             .reduce((sum, e) => sum + e.qty, 0)
         : queue.reduce((sum, e) => sum + e.qty, 0);
+    const pieces: SoldPiece[] = [];
     const { consumed, shortBy } = consumeQueue(
       queue,
       tx.quantity,
       tx.lotId,
       method,
+      (entry, take) => pieces.push({ boughtAt: entry.boughtAt, qty: take }),
     );
     if (shortBy > 0) {
       throw new InsufficientHoldingsError(tx.quantity, available);
@@ -254,12 +274,13 @@ function replayInventory(
     totalSold += tx.finalValueCents;
     soldQty += tx.quantity;
     if (tx.shippingCents) totalShipping += tx.shippingCents;
-    events.push({ sellTx: tx, consumed });
+    events.push({ sellTx: tx, consumed, pieces });
   }
 
   return {
     queue,
     events,
+    pending,
     realized,
     totalBought,
     totalSold,
@@ -320,6 +341,60 @@ export function computeHoldings(
   };
 }
 
+/**
+ * What each sale's units cost, keyed by the sale's `id`: the cost basis that left the
+ * inventory with it, from the same replay `computeHoldings` uses, so a sale's value minus
+ * this is its realized profit and those profits add up to the item's realized total.
+ * Gifts, losses and opened packs are sales of value 0 here, so their cost is the write-off.
+ * All transactions must be for one item (one currency). Throws what `computeHoldings` throws.
+ */
+export function saleCosts<T extends TxInput & { id: string }>(
+  transactions: ReadonlyArray<T>,
+  method: CostMethod = DEFAULT_COST_METHOD,
+): Map<string, number> {
+  if (transactions.length === 0) return new Map();
+  const sorted = [...transactions].sort(
+    (a, b) => a.occurredAt.getTime() - b.occurredAt.getTime(),
+  );
+  const currency = sorted[0].currency;
+  for (const tx of sorted) {
+    if (tx.currency !== currency)
+      throw new MixedCurrencyError(currency, tx.currency);
+    if (tx.quantity <= 0)
+      throw new Error("Transaction quantity must be positive");
+  }
+  const out = new Map<string, number>();
+  for (const e of replayInventory(sorted, method).events) {
+    out.set((e.sellTx as T).id, e.consumed);
+  }
+  return out;
+}
+
+/**
+ * The units held right now as an inventory queue, oldest first, each entry with the cost it
+ * carries. This is the queue a new sale would draw from, so a sale can be tried against it
+ * (see `calc/sale_preview.ts`) without changing anything. Throws what `computeHoldings` throws.
+ */
+export function openLots(
+  transactions: ReadonlyArray<TxInput>,
+  method: CostMethod = DEFAULT_COST_METHOD,
+): QueueLike[] {
+  if (transactions.length === 0) return [];
+  const sorted = [...transactions].sort(
+    (a, b) => a.occurredAt.getTime() - b.occurredAt.getTime(),
+  );
+  const currency = sorted[0].currency;
+  for (const tx of sorted) {
+    if (tx.currency !== currency)
+      throw new MixedCurrencyError(currency, tx.currency);
+    if (tx.quantity <= 0)
+      throw new Error("Transaction quantity must be positive");
+  }
+  return replayInventory(sorted, method)
+    .queue.filter((e) => e.qty > 0)
+    .map((e) => ({ qty: e.qty, cost: e.cost, lotId: e.lotId }));
+}
+
 export type ItemValuation = HoldingsSnapshot & {
   marketPriceCents: number | null;
   inventoryCostCents: number;
@@ -345,4 +420,123 @@ export function valueHoldings(
     unrealizedProfitCents,
     totalProfitCents: snapshot.realizedProfitCents + unrealizedProfitCents,
   };
+}
+
+/** Units still held from one purchase: how many, what they carry, and when they were bought. */
+export type HeldUnits = { qty: number; cost: number; boughtAt: Date };
+
+/**
+ * The units held right now, one entry per purchase they came from, oldest first, each with the
+ * cost it carries in the replay (so it is what a sale would draw on, and the costs add up to the
+ * inventory cost). Under the average method every unit carries the pool's average. Purchases
+ * still on the way are not held yet and are not here. Throws what `computeHoldings` throws.
+ */
+export function heldUnits(
+  transactions: ReadonlyArray<TxInput>,
+  method: CostMethod = DEFAULT_COST_METHOD,
+): HeldUnits[] {
+  if (transactions.length === 0) return [];
+  const sorted = [...transactions].sort(
+    (a, b) => a.occurredAt.getTime() - b.occurredAt.getTime(),
+  );
+  const currency = sorted[0].currency;
+  for (const tx of sorted) {
+    if (tx.currency !== currency)
+      throw new MixedCurrencyError(currency, tx.currency);
+    if (tx.quantity <= 0)
+      throw new Error("Transaction quantity must be positive");
+  }
+  return replayInventory(sorted, method)
+    .queue.filter((e) => e.qty > 0)
+    .map((e) => ({ qty: e.qty, cost: e.cost, boughtAt: e.boughtAt }));
+}
+
+/** What became of an item's units, purchase by purchase. Money is in the item's currency. */
+export type PurchaseFlows = {
+  /** Every purchase, paid for whether or not it has arrived. */
+  bought: { at: Date; qty: number; amount: number }[];
+  /**
+   * Sales, split by the purchase the units came from; the proceeds follow the units. `normal` is
+   * false for units that left as a gift, a loss or an opened pack, or for nothing.
+   */
+  sold: {
+    boughtAt: Date;
+    soldAt: Date;
+    qty: number;
+    proceeds: number;
+    normal: boolean;
+  }[];
+  /** Units still held, by purchase, with the cost they carry. */
+  held: { boughtAt: Date; qty: number; cost: number }[];
+  /** Units paid for and not yet received. */
+  onTheWay: { boughtAt: Date; qty: number; cost: number }[];
+};
+
+/**
+ * Follow the units: each purchase, the sales that drew on it (so what came in for them), and what
+ * of it is still held or on the way. It is the same replay as `computeHoldings`, so the pieces add
+ * up to its totals. Which purchase a sale drew on is the cost method's choice (under `average` the
+ * oldest units leave first). Throws what `computeHoldings` throws.
+ */
+export function purchaseFlows(
+  transactions: ReadonlyArray<TxInput>,
+  method: CostMethod = DEFAULT_COST_METHOD,
+): PurchaseFlows {
+  const out: PurchaseFlows = { bought: [], sold: [], held: [], onTheWay: [] };
+  if (transactions.length === 0) return out;
+  const sorted = [...transactions].sort(
+    (a, b) => a.occurredAt.getTime() - b.occurredAt.getTime(),
+  );
+  const currency = sorted[0].currency;
+  for (const tx of sorted) {
+    if (tx.currency !== currency)
+      throw new MixedCurrencyError(currency, tx.currency);
+    if (tx.quantity <= 0)
+      throw new Error("Transaction quantity must be positive");
+  }
+  const replay = replayInventory(sorted, method);
+  for (const tx of sorted) {
+    if (tx.type === "buy") {
+      out.bought.push({
+        at: tx.occurredAt,
+        qty: tx.quantity,
+        amount: tx.finalValueCents,
+      });
+    }
+  }
+  for (const e of replay.events) {
+    for (const p of e.pieces) {
+      out.sold.push({
+        boughtAt: p.boughtAt,
+        soldAt: e.sellTx.occurredAt,
+        qty: p.qty,
+        proceeds: (e.sellTx.finalValueCents * p.qty) / e.sellTx.quantity,
+        normal: e.sellTx.exitReason == null && e.sellTx.finalValueCents > 0,
+      });
+    }
+  }
+  out.held = replay.queue
+    .filter((e) => e.qty > 0)
+    .map((e) => ({ boughtAt: e.boughtAt, qty: e.qty, cost: e.cost }));
+  out.onTheWay = replay.pending.map((p) => ({ ...p }));
+  return out;
+}
+
+/**
+ * When the oldest unit still held was bought, or null when nothing is held (or the history will
+ * not replay). Which units are oldest follows the cost method (under the average method the oldest
+ * units are still the ones that go first).
+ */
+export function oldestHeldAt(
+  transactions: ReadonlyArray<TxInput>,
+  method: CostMethod = DEFAULT_COST_METHOD,
+): Date | null {
+  try {
+    const times = heldUnits(transactions, method)
+      .filter((u) => u.qty > 0)
+      .map((u) => u.boughtAt.getTime());
+    return times.length > 0 ? new Date(Math.min(...times)) : null;
+  } catch {
+    return null;
+  }
 }

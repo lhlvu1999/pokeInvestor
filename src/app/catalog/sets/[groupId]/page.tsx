@@ -25,6 +25,8 @@ import { CardsTable } from "./CardsTable";
 import { SetTrackingCard } from "./SetTrackingCard";
 import { getSetTracking } from "@/lib/server/catalog_set_tracking";
 import { SetHistoryChart } from "./SetHistoryChart";
+import { WatchProduct } from "./WatchProduct";
+import { watchedProducts } from "@/lib/server/watch_catalog";
 
 const changeTone = (c: number | null) =>
   c == null
@@ -75,13 +77,16 @@ export default async function SetPage({
   const { set, totals, cards, sealed } = detail;
   const productIds = sealed.map((s) => s.productId);
   const currency = await getDisplayCurrency();
-  const [linked, history, sealedHistory, fx, holdings] = await Promise.all([
-    getLinkedItems(productIds),
-    getSetHistory(set.groupId),
-    getSealedHistory(productIds),
-    getUsdFx(currency),
-    getSetHoldings(set.groupId, currency).catch(() => null),
-  ]);
+  const [linked, history, sealedHistory, fx, holdings, watched] =
+    await Promise.all([
+      getLinkedItems(productIds),
+      getSetHistory(set.groupId),
+      getSealedHistory(productIds),
+      getUsdFx(currency),
+      getSetHoldings(set.groupId, currency).catch(() => null),
+      // Optional: a failure here just leaves every product showing "+ Watch".
+      watchedProducts(productIds).catch(() => new Set<number>()),
+    ]);
   // How this set is tracking against earlier sets at the same age.
   const tracking = await getSetTracking({
     groupId: set.groupId,
@@ -258,6 +263,15 @@ export default async function SetPage({
                           ) : (
                             s.name
                           )}
+                          <div className="mt-0.5">
+                            <WatchProduct
+                              productId={s.productId}
+                              name={s.name}
+                              marketCents={s.marketCents}
+                              history={sealedHistory.get(s.productId) ?? []}
+                              watching={watched.has(s.productId)}
+                            />
+                          </div>
                           {(linked.get(s.productId) ?? []).map((it) => (
                             <Link
                               key={it.id}

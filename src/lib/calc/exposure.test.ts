@@ -1,10 +1,18 @@
 import { describe, expect, it } from "vitest";
-import { concentration, sliceBy, type Holding } from "./exposure";
+import {
+  concentration,
+  productLabel,
+  sliceBy,
+  type Holding,
+} from "./exposure";
 
 const h = (over: Partial<Holding> & { itemId: string; value: number }): Holding => ({
   name: over.itemId,
+  units: 1,
+  cost: 0,
   atCost: false,
   kind: "etb",
+  product: "etb",
   language: "en",
   setId: 1,
   setName: "Set A",
@@ -67,5 +75,94 @@ describe("concentration", () => {
   });
   it("is zero for an empty stock", () => {
     expect(concentration([])).toEqual({ total: 0, items: 0, top1: 0, top5: 0 });
+  });
+});
+
+describe("productLabel", () => {
+  it("names each kind of product and the unlinked", () => {
+    expect(productLabel("etb")).toBe("Elite Trainer Boxes");
+    expect(productLabel("case")).toBe("Cases");
+    expect(productLabel("collection")).toBe("Collections and boxes");
+    expect(productLabel("unlinked")).toBe("Not linked to the catalogue");
+  });
+});
+
+describe("slicing by product", () => {
+  it("splits what the narrow kind called 'other' into its own kinds", () => {
+    const stock = [
+      h({ itemId: "a", value: 600, kind: "other", product: "case" }),
+      h({ itemId: "b", value: 300, kind: "other", product: "collection" }),
+      h({ itemId: "c", value: 100, kind: "other", product: "case" }),
+      h({ itemId: "d", value: 50, kind: "etb", product: "etb" }),
+    ];
+    const slices = sliceBy(stock, (x) => ({
+      key: x.product,
+      label: productLabel(x.product),
+    }));
+    expect(slices.map((s) => [s.label, s.value])).toEqual([
+      ["Cases", 700],
+      ["Collections and boxes", 300],
+      ["Elite Trainer Boxes", 50],
+    ]);
+    expect(slices[0].items).toBe(2);
+  });
+});
+
+describe("sliceBy gain", () => {
+  const key = (x: Holding) => ({ key: x.kind, label: x.kind });
+
+  it("measures each slice's gain against what its priced items cost", () => {
+    const s = sliceBy(
+      [
+        h({ itemId: "a", value: 600, cost: 500, kind: "etb" }),
+        h({ itemId: "b", value: 300, cost: 400, kind: "etb" }),
+        h({ itemId: "c", value: 100, cost: 80, kind: "box" }),
+      ],
+      key,
+    );
+    const etb = s.find((x) => x.key === "etb")!;
+    expect(etb.cost).toBe(900);
+    expect(etb.pricedCost).toBe(900);
+    expect(etb.gain).toBe(0);
+    expect(etb.gainPct).toBe(0);
+    const box = s.find((x) => x.key === "box")!;
+    expect(box.gain).toBe(20);
+    expect(box.gainPct).toBeCloseTo(0.25, 12);
+  });
+
+  it("leaves items without a market price out of the gain, though not out of the cost", () => {
+    const s = sliceBy(
+      [
+        h({ itemId: "a", value: 150, cost: 100 }),
+        h({ itemId: "b", value: 700, cost: 700, atCost: true }),
+      ],
+      key,
+    )[0];
+    expect(s.cost).toBe(800);
+    expect(s.pricedCost).toBe(100);
+    expect(s.gain).toBe(50);
+    expect(s.gainPct).toBeCloseTo(0.5, 12);
+  });
+
+  it("has no gain percentage when nothing priced carries a cost", () => {
+    const s = sliceBy(
+      [
+        h({ itemId: "a", value: 50, cost: 0 }),
+        h({ itemId: "b", value: 700, cost: 700, atCost: true }),
+      ],
+      key,
+    )[0];
+    expect(s.gain).toBe(50);
+    expect(s.gainPct).toBeNull();
+  });
+
+  it("adds up across slices to the stock's gain", () => {
+    const stock = [
+      h({ itemId: "a", value: 600, cost: 500, kind: "etb" }),
+      h({ itemId: "b", value: 300, cost: 400, kind: "box" }),
+      h({ itemId: "c", value: 100, cost: 80, kind: "pack" }),
+    ];
+    const total = sliceBy(stock, key).reduce((a, x) => a + x.gain, 0);
+    expect(total).toBe(1000 - 980);
   });
 });

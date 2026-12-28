@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { Card } from "@/components/ui";
 import { ItemThumb } from "@/components/ItemThumb";
+import { RangeBar } from "@/components/RangeBar";
 import { useToast } from "@/components/Toast";
 import { formatAmount, parseAmountLoose } from "@/lib/currency";
 import { formatDay } from "@/lib/calc/item_drawer";
@@ -17,7 +18,9 @@ import {
   type OfferLine,
 } from "@/lib/calc/offer";
 import { STALE_PRICE_HOURS } from "@/lib/calc/attention";
+import { suggestedPct, type UsualRatio } from "@/lib/calc/offer_hint";
 import { ageInHours } from "@/lib/calc/relative_time";
+import { byPositionThenValue } from "@/lib/calc/range_now";
 import { recordOfferSale } from "@/lib/server/offer";
 
 export type OfferRow = {
@@ -29,6 +32,11 @@ export type OfferRow = {
   /** Epoch ms of the price snapshot the offer is based on. */
   priceAt: number;
   avgCost: number;
+  /**
+   * Where the price stands in its last 90 days, 0 (the low) to 1 (the high); null when it cannot be
+   * placed. Private, like the cost: it is not on the buyer's sheet.
+   */
+  position: number | null;
 };
 
 type Pick = { qty: string; override: string };
@@ -53,11 +61,14 @@ export function OfferBuilder({
   currency,
   exponent,
   now,
+  usual,
   unpricedCount,
   otherCurrencyCount,
 }: {
   rows: OfferRow[];
   currency: string;
+  /** What your past sales brought in against the price; null with too few to say. */
+  usual: UsualRatio | null;
   exponent: number;
   /** Server time, so "price is 3d old" renders the same on both sides. */
   now: number;
@@ -75,13 +86,27 @@ export function OfferBuilder({
   const step = steps[stepIdx]?.step ?? 1;
   const [picks, setPicks] = useState<Record<string, Pick>>({});
   const [query, setQuery] = useState("");
+  // Largest value first (as the page sends them), or highest in its price range first.
+  const [order, setOrder] = useState<"value" | "range">("value");
   const [sheetOpen, setSheetOpen] = useState(false);
   const [sellOpen, setSellOpen] = useState(false);
 
+  const anyPosition = rows.some((r) => r.position != null);
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return q ? rows.filter((r) => r.name.toLowerCase().includes(q)) : rows;
-  }, [rows, query]);
+    const found = q
+      ? rows.filter((r) => r.name.toLowerCase().includes(q))
+      : rows;
+    return order === "range"
+      ? byPositionThenValue(
+          found.map((r) => ({
+            row: r,
+            position: r.position,
+            value: r.marketUnit * r.held,
+          })),
+        ).map((x) => x.row)
+      : found;
+  }, [rows, query, order]);
 
   function parseUnit(text: string): number | null {
     if (text.trim() === "") return null;
@@ -222,6 +247,26 @@ export function OfferBuilder({
                 % of market
               </label>
             </div>
+            {usual && (
+              <p className="mt-1.5 text-[11px] text-zinc-500 leading-relaxed max-w-md">
+                Your past sales brought in a median{" "}
+                <span className="tabular-nums font-medium text-zinc-700 dark:text-zinc-300">
+                  {Math.round(usual.median * 100)}%
+                </span>{" "}
+                of the price (middle half {Math.round(usual.low * 100)}–
+                {Math.round(usual.high * 100)}%, {usual.sales} sales, after any
+                fees).{" "}
+                {pct !== suggestedPct(usual) && (
+                  <button
+                    type="button"
+                    onClick={() => applyPct(suggestedPct(usual))}
+                    className="underline hover:no-underline text-zinc-700 dark:text-zinc-300"
+                  >
+                    Use {suggestedPct(usual)}%
+                  </button>
+                )}
+              </p>
+            )}
           </div>
 
           <label className="text-xs text-zinc-500">
@@ -240,6 +285,23 @@ export function OfferBuilder({
               ))}
             </select>
           </label>
+
+          {anyPosition && (
+            <label className="text-xs text-zinc-500">
+              <span className="block text-[11px] uppercase tracking-wider font-medium mb-1">
+                Order
+              </span>
+              <select
+                value={order}
+                onChange={(e) => setOrder(e.target.value as "value" | "range")}
+                className="h-8 px-2 rounded-md border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-sm text-zinc-900 dark:text-zinc-100"
+                title="Highest in its price range puts what is priced near its 90-day high first. Where prices are, not a signal to sell."
+              >
+                <option value="value">Largest value</option>
+                <option value="range">Highest in its range</option>
+              </select>
+            </label>
+          )}
 
           <label className="text-xs text-zinc-500 flex-1 min-w-[10rem]">
             <span className="block text-[11px] uppercase tracking-wider font-medium mb-1">
@@ -353,10 +415,19 @@ export function OfferBuilder({
                       <div className="text-sm font-medium truncate">
                         {r.name}
                       </div>
-                      <div className="text-[11px] text-zinc-500">
-                        {r.held} in stock
+                      <div className="text-[11px] text-zinc-500 flex flex-wrap items-center gap-x-1.5">
+                        <span>{r.held} in stock</span>
+                        {r.position != null && (
+                          <span
+                            className="inline-flex items-center gap-1 tabular-nums"
+                            title="Where its price stands in the last 90 days: 0% the low, 100% the high. Private: not on the buyer's sheet."
+                          >
+                            · <RangeBar position={r.position} />{" "}
+                            {Math.round(r.position * 100)}%
+                          </span>
+                        )}
                         {stale && (
-                          <span className="ml-1.5 text-amber-600 dark:text-amber-400">
+                          <span className="text-amber-600 dark:text-amber-400">
                             · price {days}d old
                           </span>
                         )}

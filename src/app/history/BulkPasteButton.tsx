@@ -9,7 +9,13 @@
 
 import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { createTransactionsBulk } from "@/lib/server/transactions";
+import {
+  createTransactionsBulk,
+  findBulkDuplicates,
+  type BulkTransactionInput,
+} from "@/lib/server/transactions";
+import { RepeatNotice } from "@/app/import/RepeatNotice";
+import { useRepeatFlags } from "@/app/import/useRepeatFlags";
 import { DEFAULT_TRANSACTION_CURRENCY } from "@/lib/currency";
 import { useToast } from "@/components/Toast";
 
@@ -77,6 +83,12 @@ function parseRow(
   };
 }
 
+/** The check of the pasted rows against your history; null when it could not be made. */
+async function findBulkMatches(rows: BulkTransactionInput[]) {
+  const res = await findBulkDuplicates(rows);
+  return res.ok ? res.data : null;
+}
+
 export function BulkPasteButton({ existing }: { existing: Existing[] }) {
   const router = useRouter();
   const toast = useToast();
@@ -91,14 +103,47 @@ export function BulkPasteButton({ existing }: { existing: Existing[] }) {
       .filter((r): r is Row => r != null);
   }, [text, existing]);
 
-  const validRows = rows.filter((r): r is Parsed => r.ok);
+  const validRows = useMemo(
+    () => rows.filter((r): r is Parsed => r.ok),
+    [rows],
+  );
   const willCreate = validRows.filter((r) => !r.matchedId).length;
 
+  // Which rows are already in your history, looked up a moment after you stop typing. The answer is
+  // kept with the rows it was for, so a stale one is never applied to different rows.
+  const lookup = useMemo(
+    () =>
+      validRows.map((r) => ({
+        itemId: r.matchedId,
+        itemName: r.itemName,
+        type: r.type,
+        quantity: r.quantity,
+        finalValue: r.total,
+        currency: r.currency,
+        occurredAt: r.date,
+      })),
+    [validRows],
+  );
+  const lookupKey = useMemo(() => JSON.stringify(lookup), [lookup]);
+  const check = useRepeatFlags(
+    lookup,
+    lookup.length > 0 ? lookupKey : null,
+    findBulkMatches,
+    350,
+  );
+  const { includeRepeats } = check;
+  // The repeat flag for each pasted line (lines that did not parse are never repeats).
+  const repeatOfRow = useMemo(() => {
+    let k = 0;
+    return rows.map((r) => (r.ok ? (check.flags?.[k++] ?? false) : false));
+  }, [rows, check.flags]);
+  const toCommit = check.keep(validRows);
+
   function commit() {
-    if (validRows.length === 0) return;
+    if (toCommit.length === 0) return;
     startTransition(async () => {
       const res = await createTransactionsBulk(
-        validRows.map((r) => ({
+        toCommit.map((r) => ({
           itemId: r.matchedId,
           itemName: r.itemName,
           type: r.type,
@@ -130,6 +175,8 @@ export function BulkPasteButton({ existing }: { existing: Existing[] }) {
       }
       setOpen(false);
       setText("");
+      // What was added is history now: the same lines pasted again must be looked up afresh.
+      check.reset();
       router.refresh();
     });
   }
@@ -189,7 +236,14 @@ export function BulkPasteButton({ existing }: { existing: Existing[] }) {
               <tbody className="divide-y divide-zinc-200 dark:divide-zinc-800">
                 {rows.map((r, i) =>
                   r.ok ? (
-                    <tr key={i}>
+                    <tr
+                      key={i}
+                      className={
+                        repeatOfRow[i] && !includeRepeats
+                          ? "opacity-50"
+                          : undefined
+                      }
+                    >
                       <td className="px-2 py-1 text-zinc-500 whitespace-nowrap">
                         {new Date(r.date).toLocaleDateString()}
                       </td>
@@ -212,6 +266,11 @@ export function BulkPasteButton({ existing }: { existing: Existing[] }) {
                         {r.total} {r.currency}
                       </td>
                       <td className="px-2 py-1 text-[10px]">
+                        {repeatOfRow[i] && (
+                          <span className="mr-1.5 rounded-full border border-amber-500/60 px-1.5 text-amber-700 dark:text-amber-300 whitespace-nowrap">
+                            already in history
+                          </span>
+                        )}
                         {r.matchedId ? (
                           <span className="text-emerald-600 dark:text-emerald-400">
                             ✓ matched
@@ -238,6 +297,15 @@ export function BulkPasteButton({ existing }: { existing: Existing[] }) {
             </table>
           </div>
         )}
+        <RepeatNotice
+          status={check.status}
+          repeats={check.repeats}
+          partial={check.partial}
+          total={validRows.length}
+          includeRepeats={includeRepeats}
+          onIncludeRepeats={check.setIncludeRepeats}
+          className="rounded border border-amber-300 dark:border-amber-800"
+        />
         <div className="flex items-center justify-between">
           <div className="text-xs text-zinc-500">
             {validRows.length > 0 ? (
@@ -253,10 +321,12 @@ export function BulkPasteButton({ existing }: { existing: Existing[] }) {
           <button
             type="button"
             onClick={commit}
-            disabled={pending || validRows.length === 0}
+            disabled={
+              pending || toCommit.length === 0 || check.status === "checking"
+            }
             className="inline-flex items-center justify-center gap-2 rounded-md px-4 h-10 text-sm font-medium bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900 disabled:opacity-50"
           >
-            {pending ? "Committing…" : `Commit ${validRows.length}`}
+            {pending ? "Committing…" : `Commit ${toCommit.length}`}
           </button>
         </div>
       </div>

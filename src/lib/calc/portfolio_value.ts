@@ -141,10 +141,10 @@ export function computePortfolioSnapshots(
 }
 
 /** Binary-search the sorted price list for the last row on/before `date`. */
-function latestPriceOnOrBefore(
-  sortedPrices: ReadonlyArray<PriceLike>,
+export function latestPriceOnOrBefore<T extends { fetchedAt: Date }>(
+  sortedPrices: ReadonlyArray<T>,
   date: Date,
-): PriceLike | null {
+): T | null {
   if (sortedPrices.length === 0) return null;
   const ts = date.getTime();
   let lo = 0;
