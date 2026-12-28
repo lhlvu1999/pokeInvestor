@@ -6,11 +6,17 @@ realized and unrealized profit, and values what you hold with live market prices
 Around that sit analytics, a card and set catalogue, alerts, backups and an
 optional login.
 
-What is in it, by area (the header shows the same grouping):
+**Finding your way:** on a computer everything is in the sidebar, grouped by area; groups fold, and the app
+remembers which. On a phone a bar along the bottom has Home, Cards, Crypto and Reports, and **Menu** opens the
+rest. The search box (⌘K) finds pages as well as items. **Home** opens with your net worth, cards and
+crypto added up in your display currency, when you hold both. The list of pages is in `src/lib/calc/nav.ts`.
 
-- **Stock:** dashboard, items (with pictures, tags, sell targets and price floors), watchlist,
+What is in it, by area:
+
+- **Cards:** items (with pictures, tags, sell targets and price floors), watchlist,
   offer builder, share snapshot, history, stock count, import (CSV and screenshots).
-- **Analytics:** returns and a comparison with the market, what you paid against the market
+- **Crypto:** coins you hold or watch, in US dollars (see Crypto below).
+- **Card reports:** returns and a comparison with the market, what you paid against the market
   price when you bought and where in its range you bought and sold, exposure (with how long you have
   held your stock and how fast it has been selling), graded slabs against raw cards, a yearly sales
   report with a tax-friendly CSV, stock on any day, and set and market insights from the catalogue.
@@ -161,6 +167,10 @@ because that is the cost the next sale books; under the average method every uni
 average and the card says so. Purchases still on the way are not held yet and are not listed. It is
 hidden when everything came in one batch, and when the market price is in another currency the
 gain column is left out.
+
+The **Items** list puts what matters first: market price, **Worth** (the units you hold at that price),
+unrealized profit, then **Cost** (what those units cost) and the rest. It shows your eight most-used tags, with
+the others behind "+N more", and the jobs you do now and then are in the ⋯ menu.
 
 The **Items** list has an **Oldest** column (and a "Oldest stock" choice in the phone sort menu): how
 long the oldest unit still held has been held, with its purchase date on hover. Click the header to put
@@ -522,7 +532,7 @@ needs a connection, and a hosted copy keeps asking for the password as before.
 src/
   proxy.ts                The login gate and no-login host check
   app/                    Next.js routes (App Router)
-    page.tsx              Dashboard
+    page.tsx              Home: net worth, needs attention, cards and crypto
     items/                List, detail, new, tags and sets, PSA certificate check,
                           SNKRDUNK links, held prices
     transactions/         Add and edit; bundle/ splits one price across several products
@@ -535,7 +545,7 @@ src/
     login/                Sign-in page (when a password is set)
     api/                  CSV exports, backup, restore, auth, item pictures
     manifest.ts, pwa-icon/  Home-screen name, colours and icons (public)
-  components/             Reusable UI (Nav, Money, ItemThumb, charts...)
+  components/             Reusable UI (AppNav, Money, ItemThumb, charts...)
   db/
     schema.ts             Drizzle schema
     sync_statements.ts    Idempotent statements that bring any database up to date

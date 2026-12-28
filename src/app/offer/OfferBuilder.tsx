@@ -536,10 +536,11 @@ export function OfferBuilder({
       </Card>
 
       {/* Summary + actions, pinned so it stays in reach while you scroll. */}
-      <Card className="p-4 sticky bottom-3 z-10 shadow-lg">
+      <Card className="p-4 sticky bottom-[calc(0.75rem+var(--tabbar))] z-10 shadow-lg">
         <dl className="grid grid-cols-2 sm:grid-cols-4 gap-x-4 gap-y-3">
           <Tile
             label="Market value"
+            wide
             value={formatAmount(totals.reference, currency)}
             hint={`${totals.units} unit${totals.units === 1 ? "" : "s"} · ${lines.length} item${lines.length === 1 ? "" : "s"}`}
           />
@@ -555,6 +556,7 @@ export function OfferBuilder({
           />
           <Tile
             label="Buyer saves"
+            wide
             value={formatAmount(totals.buyerSaves, currency)}
             hint="vs market"
           />
@@ -576,7 +578,7 @@ export function OfferBuilder({
             type="button"
             disabled={none}
             onClick={() => setSheetOpen(true)}
-            className="inline-flex items-center justify-center rounded-md px-4 h-10 text-sm font-medium bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900 disabled:opacity-40"
+            className="inline-flex items-center justify-center rounded-md px-4 h-10 text-sm font-medium bg-zinc-900 text-white dark:bg-accent dark:text-zinc-950 disabled:opacity-40"
           >
             Open buyer sheet
           </button>
@@ -635,15 +637,18 @@ function Tile({
   hint,
   valueClass = "",
   strong = false,
+  wide = false,
 }: {
   label: string;
   value: string;
   hint: string;
   valueClass?: string;
   strong?: boolean;
+  /** Left out on a phone, where the pinned bar would cover the list you are picking from. */
+  wide?: boolean;
 }) {
   return (
-    <div className="min-w-0">
+    <div className={`min-w-0 ${wide ? "hidden sm:block" : ""}`}>
       <dt className="text-[11px] uppercase tracking-wider text-zinc-500 font-medium">
         {label}
       </dt>

@@ -204,7 +204,7 @@ export function StockCount({
         )}
       </Card>
 
-      <Card className="p-4 flex flex-col gap-2 sticky bottom-3 shadow-lg">
+      <Card className="p-4 flex flex-col gap-2 sticky bottom-[calc(0.75rem+var(--tabbar))] shadow-lg">
         <div className="flex flex-wrap items-center gap-3">
           <div className="text-sm min-w-0">
             {shortfalls.length > 0 ? (

@@ -63,7 +63,7 @@ export function SetsTable({ rows, fx }: { rows: SetListRow[]; fx: Fx | null }) {
               onClick={() => reset(setLanguage)(l.value)}
               className={`h-10 px-3.5 text-sm ${
                 language === l.value
-                  ? "bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900"
+                  ? "bg-zinc-900 text-white dark:bg-accent dark:text-zinc-950"
                   : "hover:bg-zinc-100 dark:hover:bg-zinc-800"
               }`}
             >

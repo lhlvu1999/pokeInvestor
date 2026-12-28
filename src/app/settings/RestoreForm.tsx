@@ -141,7 +141,7 @@ export function RestoreForm() {
               type="button"
               onClick={apply}
               disabled={busy || typed !== CONFIRM_WORD}
-              className="h-8 rounded-md px-3 text-xs font-medium bg-zinc-900 text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900 disabled:opacity-50"
+              className="h-8 rounded-md px-3 text-xs font-medium bg-zinc-900 text-white hover:bg-zinc-800 dark:bg-accent dark:text-zinc-950 disabled:opacity-50"
             >
               {busy ? "Restoring…" : "Restore"}
             </button>

@@ -98,7 +98,7 @@ export default async function OfferPage() {
   return (
     <div className="flex flex-col gap-5">
       <div>
-        <h1 className="text-2xl font-semibold tracking-tight">Offer sheet</h1>
+        <h1 className="text-2xl font-semibold tracking-tight">Make an offer</h1>
         <p className="text-xs text-zinc-500 mt-0.5">
           Pick what you want to sell, set a percentage of market, and send the
           buyer a clean list. Your cost and profit stay private.

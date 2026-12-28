@@ -49,7 +49,7 @@ export default async function JpUsGapPage() {
   return (
     <div className="flex flex-col gap-5 max-w-5xl">
       <div>
-        <h1 className="text-2xl font-semibold tracking-tight">Japan vs US</h1>
+        <h1 className="text-2xl font-semibold tracking-tight">Japan and US prices</h1>
         <p className="text-xs text-zinc-500 mt-1 max-w-prose leading-relaxed">
           Each slab you linked to SNKRDUNK is priced from SNKRDUNK&apos;s lowest
           ask, so the app has no US price for it, and a card you only watch has

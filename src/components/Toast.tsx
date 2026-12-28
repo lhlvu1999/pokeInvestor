@@ -73,7 +73,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   return (
     <ToastCtx.Provider value={{ show, dismiss }}>
       {children}
-      <div className="fixed bottom-4 right-4 z-50 flex flex-col gap-2 items-end pointer-events-none">
+      <div className="fixed bottom-[calc(1rem+var(--tabbar))] right-4 z-50 flex flex-col gap-2 items-end pointer-events-none">
         {toasts.map((t) => (
           <ToastCard key={t.id} toast={t} onDismiss={() => dismiss(t.id)} />
         ))}
@@ -96,7 +96,7 @@ function ToastCard({
   }, [toast.durationMs, onDismiss]);
 
   const kindClass = {
-    info: "bg-zinc-900 text-zinc-100 dark:bg-zinc-100 dark:text-zinc-900",
+    info: "bg-zinc-900 text-zinc-100 dark:bg-accent dark:text-zinc-950",
     success:
       "bg-emerald-600 text-white dark:bg-emerald-500 dark:text-emerald-950",
     error: "bg-rose-600 text-white dark:bg-rose-500 dark:text-rose-950",

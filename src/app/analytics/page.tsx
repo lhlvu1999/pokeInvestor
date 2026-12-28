@@ -52,7 +52,7 @@ export default async function AnalyticsPage() {
   if (headline.sellsCount === 0 && headline.itemsInStock === 0) {
     return (
       <div className="flex flex-col gap-6">
-        <h1 className="text-2xl font-semibold">Analytics</h1>
+        <h1 className="text-2xl font-semibold tracking-tight">Overview</h1>
         <EmptyState
           title="Not enough data yet"
           description="Log some buys and sells (or import a CSV) to unlock analytics."
@@ -64,7 +64,7 @@ export default async function AnalyticsPage() {
   return (
     <div className="flex flex-col gap-6">
       <div>
-        <h1 className="text-2xl font-semibold">Analytics</h1>
+        <h1 className="text-2xl font-semibold tracking-tight">Overview</h1>
         <p className="text-xs text-zinc-500 mt-1">
           Descriptive analytics over your transaction history. All amounts in{" "}
           {displayCurrency}.
@@ -72,7 +72,7 @@ export default async function AnalyticsPage() {
       </div>
 
       {/* Headline stats */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+      <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
         <StatCard
           label="Realized (lifetime)"
           hint={
@@ -468,14 +468,7 @@ function ItemPerformanceTable({
         <thead className="text-xs uppercase tracking-wide text-zinc-500 border-b border-zinc-200 dark:border-zinc-800">
           <tr>
             <th className="text-left font-medium px-4 py-2">Item</th>
-            <th
-              className="text-right font-medium px-4 py-2"
-              title="Total units sold (qty across all sell transactions)"
-            >
-              Units
-            </th>
             <th className="text-right font-medium px-4 py-2">Cost</th>
-            <th className="text-right font-medium px-4 py-2">Avg days</th>
             <th className="text-right font-medium px-4 py-2">ROI</th>
             <th className="text-right font-medium px-4 py-2">Realized</th>
           </tr>
@@ -493,20 +486,16 @@ function ItemPerformanceTable({
                 >
                   {r.itemName}
                 </ItemLink>
-              </td>
-              <td className="px-4 py-2 text-right tabular-nums">
-                <span className="font-medium">{r.unitsSold}</span>
-                {r.sellsCount !== r.unitsSold && (
-                  <span className="text-[10px] text-zinc-500 ml-1">
-                    ({r.sellsCount} sells)
-                  </span>
-                )}
+                {/* Units and days sit under the name, so the money columns always fit. */}
+                <div className="text-xs text-zinc-500 tabular-nums">
+                  {r.unitsSold} unit{r.unitsSold === 1 ? "" : "s"}
+                  {r.sellsCount !== r.unitsSold &&
+                    ` in ${r.sellsCount} sale${r.sellsCount === 1 ? "" : "s"}`}
+                  {r.avgDaysHeld != null && `, held ${fmtDays(r.avgDaysHeld)}`}
+                </div>
               </td>
               <td className="px-4 py-2 text-right tabular-nums text-zinc-500">
                 <Money amount={r.totalCostDisplay} currency={displayCurrency} />
-              </td>
-              <td className="px-4 py-2 text-right tabular-nums text-zinc-500">
-                {fmtDays(r.avgDaysHeld)}
               </td>
               <td className="px-4 py-2 text-right tabular-nums">
                 <span className={pctColor(r.avgMarginPct)}>

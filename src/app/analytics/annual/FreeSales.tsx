@@ -91,7 +91,7 @@ export function FreeSales({ sales }: { sales: FreeSale[] }) {
           type="button"
           disabled={pending || picked.size === 0}
           onClick={apply}
-          className="h-8 rounded-md px-3 text-xs font-medium bg-zinc-900 text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900 disabled:opacity-50"
+          className="h-8 rounded-md px-3 text-xs font-medium bg-zinc-900 text-white hover:bg-zinc-800 dark:bg-accent dark:text-zinc-950 disabled:opacity-50"
         >
           {pending ? "Saving…" : `Mark ${picked.size || ""} selected`.replace("  ", " ")}
         </button>

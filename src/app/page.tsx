@@ -10,6 +10,8 @@ import { CollapsibleRows } from "@/components/CollapsibleRows";
 import { ConcentrationPanel } from "@/components/dashboard/ConcentrationPanel";
 import { TagBadge } from "@/components/TagBadge";
 import { AttentionPanel } from "@/components/dashboard/AttentionPanel";
+import { CryptoCard } from "@/components/dashboard/CryptoCard";
+import { NetWorthCard } from "@/components/dashboard/NetWorthCard";
 import { CapitalCard } from "@/components/dashboard/CapitalCard";
 import { ChangesButton } from "@/components/dashboard/ChangesPanel";
 import { MoversPanel } from "@/components/dashboard/MoversPanel";
@@ -18,7 +20,10 @@ import { PortfolioHero } from "@/components/dashboard/PortfolioHero";
 import { TopPositions } from "@/components/dashboard/TopPositions";
 import { BulkPriceRefresh } from "@/app/items/BulkPriceRefresh";
 import { buildAttentionItems } from "@/lib/calc/attention";
-import { formatCompactAmount } from "@/lib/currency";
+import { netWorth } from "@/lib/calc/net_worth";
+import { convertMinor, formatCompactAmount } from "@/lib/currency";
+import { getRate } from "@/lib/fx";
+import { getCryptoOverview } from "@/lib/server/crypto";
 import {
   getDashboardData,
   getCashflowLines,
@@ -140,6 +145,7 @@ export default async function DashboardPage({
     lastBackupAt,
     tagContext,
     rangeInfo,
+    crypto,
   ] = await Promise.all([
     getCashflowLines(displayCurrency, { itemIdsFilter: cashflowItemIds }),
     getPortfolioValueSeries(displayCurrency, { fine: true }),
@@ -208,6 +214,25 @@ export default async function DashboardPage({
         );
         const sold = timingSummary((await getSaleTiming()).timing);
         return { held, soldTopShare: sold?.highThird ?? null };
+      },
+      null,
+    ),
+    // Crypto in your own currency, for the net worth. Without it (none held, tables not set up
+    // yet, no exchange rate) Home shows the cards alone, as it always did.
+    safe(
+      "crypto worth",
+      async () => {
+        const o = await getCryptoOverview();
+        if (o.holdings.length === 0) return null;
+        const r = await getRate("USD", displayCurrency);
+        const conv = (cents: number) => convertMinor(cents, "USD", displayCurrency, r.rate);
+        return {
+          value: conv(o.totals.valueCents),
+          cost: conv(o.totals.costCents),
+          unpriced: o.totals.unpriced,
+          rate: displayCurrency === "USD" ? null : r.rate,
+          rateIsOld: r.stale,
+        };
       },
       null,
     ),
@@ -346,6 +371,13 @@ export default async function DashboardPage({
     saleGaps.needsRates.sales > 0;
 
   const fxLine = formatRateLine(fxNotes);
+  const worth =
+    crypto && crypto.value > 0 && summary.currentValue > 0
+      ? netWorth({
+          cards: { value: summary.currentValue, cost: summary.investedPriced },
+          crypto: { value: crypto.value, cost: crypto.cost },
+        })
+      : null;
   const tagRollup = rollupByTag(items, converted);
   const showCapital = capital != null && capital.flow.spent > 0;
   const showAnnualized =
@@ -366,11 +398,25 @@ export default async function DashboardPage({
       : `/?cashflowTags=${next.map(encodeURIComponent).join(",")}`;
   }
 
+  const hero = (
+    <PortfolioHero
+      title={worth ? "Cards" : undefined}
+      summary={summary}
+      currency={displayCurrency}
+      series={portfolioSeries}
+      bridges={valueBridges}
+      lastPricedAt={lastPricedAt}
+      now={now}
+      realizable={realizable}
+      realizableNeedsRates={realizableNeedsRates}
+    />
+  );
+
   return (
     <div className="flex flex-col gap-5">
       <div className="flex items-center justify-between gap-4 flex-wrap">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight">Dashboard</h1>
+          <h1 className="text-2xl font-semibold tracking-tight">Home</h1>
           <p className="text-xs text-zinc-500 mt-0.5">
             All amounts in {displayCurrency} · cost basis{" "}
             {costMethod === "fifo" ? "FIFO" : "average"} ·{" "}
@@ -379,7 +425,8 @@ export default async function DashboardPage({
             </Link>
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        {/* Phones: two to a row, with the main action across both. */}
+        <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:items-center">
           <ChangesButton />
           <BulkPriceRefresh
             targets={refreshTargets.eligible}
@@ -387,36 +434,54 @@ export default async function DashboardPage({
             tcg={refreshTargets.tcg}
             snkrdunk={refreshTargets.snkrdunk}
           />
-          <ButtonLink href="/transactions/new">Add transaction</ButtonLink>
+          <ButtonLink href="/transactions/new" className="col-span-2">Add transaction</ButtonLink>
         </div>
       </div>
 
       {items.length === 0 ? (
-        <EmptyState
-          title="No items yet"
-          description="Add your first item, then log buy and sell transactions to start tracking profit."
-          action={
-            <ButtonLink href="/items/new">Add your first item</ButtonLink>
-          }
-        />
+        <>
+          <EmptyState
+            title="No items yet"
+            description="Add your first item, then log buy and sell transactions to start tracking profit."
+            action={
+              <ButtonLink href="/items/new">Add your first item</ButtonLink>
+            }
+          />
+          <CryptoCard />
+        </>
       ) : (
         <>
           {/* 1 + 2 — How am I doing, and what needs me. Side by side so the
               first screen answers both without scrolling. */}
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 items-start">
             <div className="lg:col-span-2">
-              <PortfolioHero
-                summary={summary}
-                currency={displayCurrency}
-                series={portfolioSeries}
-                bridges={valueBridges}
-                lastPricedAt={lastPricedAt}
-                now={now}
-                realizable={realizable}
-                realizableNeedsRates={realizableNeedsRates}
-              />
+              {worth ? (
+                <NetWorthCard
+                  worth={worth}
+                  currency={displayCurrency}
+                  usdRate={crypto?.rate ?? null}
+                  rateIsOld={crypto?.rateIsOld ?? false}
+                  notes={[
+                    ...(summary.unpricedItemsHeld > 0
+                      ? [`${summary.unpricedItemsHeld} item${summary.unpricedItemsHeld === 1 ? "" : "s"} without a price left out.`]
+                      : []),
+                    ...(crypto && crypto.unpriced > 0
+                      ? [`${crypto.unpriced} coin${crypto.unpriced === 1 ? "" : "s"} without a price left out.`]
+                      : []),
+                  ]}
+                />
+              ) : (
+                hero
+              )}
             </div>
             <AttentionPanel items={attention} />
+          </div>
+
+          {/* The two halves of the net worth, each with its own chart. Crypto draws nothing
+              when you hold none. */}
+          <div className={worth ? "grid grid-cols-1 2xl:grid-cols-2 gap-4 items-start" : "contents"}>
+            {worth && hero}
+            <CryptoCard />
           </div>
 
           {/* 3 — What do I hold, and what's moving. */}
@@ -522,7 +587,7 @@ export default async function DashboardPage({
                             Margin
                           </th>
                           <th className="px-2 xl:px-3 py-2 text-right font-medium">
-                            Stock value
+                            Stock cost
                           </th>
                         </tr>
                       </thead>

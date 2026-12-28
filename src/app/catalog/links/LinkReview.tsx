@@ -251,7 +251,7 @@ export function LinkReview({
         />
       )}
 
-      <Card className="p-4 flex flex-wrap items-center gap-3 sticky bottom-3 shadow-lg">
+      <Card className="p-4 flex flex-wrap items-center gap-3 sticky bottom-[calc(0.75rem+var(--tabbar))] shadow-lg">
         <span className="text-sm text-zinc-600 dark:text-zinc-300">
           {pendingChoices.length === 0
             ? "Nothing selected yet."

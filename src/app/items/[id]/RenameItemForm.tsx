@@ -100,7 +100,7 @@ export function RenameItemForm({
         <button
           type="submit"
           disabled={pending}
-          className="inline-flex items-center justify-center rounded-md px-3 h-9 text-sm font-medium bg-zinc-900 text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900 disabled:opacity-50"
+          className="inline-flex items-center justify-center rounded-md px-3 h-9 text-sm font-medium bg-zinc-900 text-white hover:bg-zinc-800 dark:bg-accent dark:text-zinc-950 disabled:opacity-50"
         >
           {pending ? "Saving..." : target ? "Merge" : "Save"}
         </button>

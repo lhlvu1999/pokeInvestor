@@ -78,7 +78,7 @@ export function ConcentrationPanel({
               }}
               className={`px-2.5 py-1 rounded ${
                 view === v.id
-                  ? "bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900"
+                  ? "bg-zinc-900 text-white dark:bg-accent dark:text-zinc-950"
                   : "text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800"
               }`}
             >

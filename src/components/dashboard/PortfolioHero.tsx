@@ -22,6 +22,7 @@ import type {
  * at the bottom says how many items aren't covered.
  */
 export function PortfolioHero({
+  title,
   summary,
   currency,
   series,
@@ -31,6 +32,8 @@ export function PortfolioHero({
   realizable = null,
   realizableNeedsRates = false,
 }: {
+  /** Set when this is one part of a bigger total (Home's net worth): named, and a size smaller. */
+  title?: string;
   summary: PortfolioSummary;
   currency: string;
   series: PortfolioValuePoint[];
@@ -65,9 +68,13 @@ export function PortfolioHero({
   return (
     <Card className="p-5 sm:p-6">
       <div className="flex items-start justify-between gap-3">
-        <div className="text-[11px] uppercase tracking-wider text-zinc-500 font-medium">
-          {hasPrices ? "Portfolio value" : "Invested (at cost)"}
-        </div>
+        {title ? (
+          <h2 className="text-sm font-semibold">{title}</h2>
+        ) : (
+          <div className="text-[11px] uppercase tracking-wider text-zinc-500 font-medium">
+            {hasPrices ? "Portfolio value" : "Invested (at cost)"}
+          </div>
+        )}
         <div
           className={`text-[11px] ${
             stale
@@ -81,7 +88,7 @@ export function PortfolioHero({
         </div>
       </div>
 
-      <div className="mt-2 text-4xl sm:text-5xl font-semibold tabular-nums tracking-tight leading-none">
+      <div className={`mt-2 font-semibold tabular-nums tracking-tight leading-none ${title ? "text-3xl" : "text-4xl sm:text-5xl"}`}>
         <Money
           amount={hasPrices ? summary.currentValue : summary.invested}
           currency={currency}

@@ -60,7 +60,7 @@ export function CohortCard({
               aria-current={g === group ? "true" : undefined}
               className={`rounded-full border px-3 py-1 text-xs ${
                 g === group
-                  ? "border-zinc-900 bg-zinc-900 text-white dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-900"
+                  ? "border-zinc-900 bg-zinc-900 text-white dark:border-accent dark:bg-accent dark:text-zinc-950"
                   : "border-zinc-300 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800"
               }`}
             >
