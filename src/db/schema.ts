@@ -1105,3 +1105,72 @@ export const cryptoWatches = pgTable(
 export type CryptoAsset = typeof cryptoAssets.$inferSelect;
 export type CryptoTransaction = typeof cryptoTransactions.$inferSelect;
 export type CryptoWatch = typeof cryptoWatches.$inferSelect;
+
+/**
+ * The mix you want, one row per coin: its target share of the portfolio, in percent (0 to 100).
+ * Your own numbers; the app only compares them with what you hold.
+ */
+export const cryptoTargets = pgTable("crypto_targets", {
+  assetId: text("asset_id")
+    .primaryKey()
+    .references(() => cryptoAssets.id, { onDelete: "cascade" }),
+  targetPct: doublePrecision("target_pct").notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+/** Your own note on a coin: why you hold or watch it, over what horizon, and when you will look again. */
+export const cryptoPlans = pgTable("crypto_plans", {
+  assetId: text("asset_id")
+    .primaryKey()
+    .references(() => cryptoAssets.id, { onDelete: "cascade" }),
+  /** "short", "mid" or "long". */
+  horizon: text("horizon").notNull(),
+  thesis: text("thesis").notNull().default(""),
+  /** What would make you change your mind, in your words. */
+  exitIf: text("exit_if").notNull().default(""),
+  reviewOn: date("review_on"),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+export type CryptoTarget = typeof cryptoTargets.$inferSelect;
+export type CryptoPlan = typeof cryptoPlans.$inferSelect;
+
+/**
+ * One saved price per coin and day (US dollars), so charts and analysis can be drawn without asking
+ * CoinGecko every time. Past days never change; today's row is replaced as fresher prices arrive.
+ * Deliberately not tied to `crypto_assets`: Bitcoin is saved for comparisons even if you never hold it.
+ */
+export const cryptoPriceHistory = pgTable(
+  "crypto_price_history",
+  {
+    coinId: text("coin_id").notNull(),
+    day: date("day").notNull(),
+    priceUsd: doublePrecision("price_usd").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.coinId, t.day] })],
+);
+
+/** When each coin's history was last read from CoinGecko, so we know when it is worth asking again. */
+export const cryptoHistoryMeta = pgTable("crypto_history_meta", {
+  coinId: text("coin_id").primaryKey(),
+  fetchedAt: timestamp("fetched_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+/**
+ * A coin's daily closes from its first day on Binance (US-dollar-pegged USDT pairs), kept for good
+ * so the simulator can look back years. Separate from `crypto_price_history`, which keeps only a year.
+ */
+export const cryptoLongHistory = pgTable(
+  "crypto_long_history",
+  {
+    coinId: text("coin_id").notNull(),
+    day: date("day").notNull(),
+    priceUsd: doublePrecision("price_usd").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.coinId, t.day] })],
+);
+
+export const cryptoLongMeta = pgTable("crypto_long_meta", {
+  coinId: text("coin_id").primaryKey(),
+  fetchedAt: timestamp("fetched_at", { withTimezone: true }).defaultNow().notNull(),
+});

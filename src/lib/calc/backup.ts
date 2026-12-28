@@ -2,8 +2,9 @@
  * What a backup file holds, and the checks a file must pass before restore.
  *
  * A backup is your own data, as JSON: what you bought and sold, your items and
- * their pictures, price history, the watchlist and settings. It leaves out
- * what can be fetched again (the catalogue, YouTube crawl results) and
+ * their pictures, price history, the watchlist, your crypto (coins, buys and sells,
+ * watches, targets and notes) and settings. It leaves out what can be fetched again
+ * (the catalogue, YouTube crawl results, saved crypto price history) and
  * anything secret (the PriceCharting token).
  *
  * Restoring ADDS BACK and OVERWRITES rows with the same id; it never deletes
@@ -24,6 +25,8 @@ export type BackupTable = {
    * are restored only if the row they point at exists, otherwise left empty.
    */
   softRefs?: readonly { column: string; table: string; refColumn: string }[];
+  /** Newer than the rest: skipped, not an error, in a database that has not been synced yet. */
+  optional?: boolean;
 };
 
 /** Parents before children, so every reference exists when it is needed. */
@@ -63,6 +66,12 @@ export const BACKUP_TABLES: readonly BackupTable[] = [
       },
     ],
   },
+  // Coins before what points at them.
+  { name: "crypto_assets", label: "Crypto coins", pk: ["id"], optional: true },
+  { name: "crypto_transactions", label: "Crypto buys and sells", pk: ["id"], optional: true },
+  { name: "crypto_watches", label: "Crypto price watches", pk: ["id"], optional: true },
+  { name: "crypto_targets", label: "Crypto target mix", pk: ["asset_id"], optional: true },
+  { name: "crypto_plans", label: "Crypto notes", pk: ["asset_id"], optional: true },
   { name: "app_settings", label: "Settings", pk: ["key"] },
   { name: "fx_rates", label: "Exchange rates", pk: ["base", "quote"] },
 ];

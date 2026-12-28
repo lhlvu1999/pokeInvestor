@@ -9,12 +9,14 @@ import { revalidatePath } from "next/cache";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db/client";
-import { cryptoAssets, cryptoTransactions, cryptoWatches } from "@/db/schema";
+import { cryptoTransactions, cryptoWatches } from "@/db/schema";
 import { isCoinId, type CoinHit } from "@/lib/calc/coingecko";
-import { CoinGeckoError, searchCoins } from "@/lib/coingecko";
+import { CoinGeckoError, fetchHistory, searchCoins } from "@/lib/coingecko";
+import type { ChartPoint } from "@/lib/calc/crypto_chart";
 import { parseAmountLoose } from "@/lib/currency";
 import type { ActionResult } from "./items";
 import { primeAssetPrice, refreshCryptoPrices, type CryptoRefresh } from "./crypto";
+import { ensureAsset } from "./crypto_assets";
 
 const PATH = "/crypto";
 
@@ -44,16 +46,6 @@ export async function searchCryptoCoins(
     const error = err instanceof CoinGeckoError ? err.message : "Search failed.";
     return { ok: false, error };
   }
-}
-
-/** Make sure the coin has a row; true if it was just created. */
-async function ensureAsset(c: { coinId: string; symbol: string; name: string }): Promise<boolean> {
-  const rows = await db
-    .insert(cryptoAssets)
-    .values({ id: c.coinId, symbol: c.symbol.toUpperCase(), name: c.name })
-    .onConflictDoNothing()
-    .returning({ id: cryptoAssets.id });
-  return rows.length > 0;
 }
 
 const txSchema = z.object({
@@ -147,4 +139,17 @@ export async function refreshCryptoPricesNow(): Promise<CryptoRefresh> {
   const res = await refreshCryptoPrices();
   revalidatePath(PATH);
   return res;
+}
+
+/** Price history for the monitor chart. Read-only. */
+export async function getCoinHistory(
+  coinId: string,
+  days: number,
+): Promise<ActionResult<ChartPoint[]>> {
+  try {
+    return { ok: true, data: await fetchHistory(coinId, days) };
+  } catch (err) {
+    const error = err instanceof CoinGeckoError ? err.message : "Could not load the chart.";
+    return { ok: false, error };
+  }
 }

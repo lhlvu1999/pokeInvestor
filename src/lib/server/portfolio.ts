@@ -319,6 +319,8 @@ export type PortfolioValuePoint = {
   itemsHeld: number;
   /** How many held items contributed to `marketValue` (for the tooltip). */
   itemsWithPrice: number;
+  /** Money put in less money taken out so far, where it is tracked (crypto): separates deposits from gains. */
+  netIn?: number;
 };
 
 /**

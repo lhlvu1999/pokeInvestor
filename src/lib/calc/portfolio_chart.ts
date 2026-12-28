@@ -34,6 +34,8 @@ export type TimelinePoint = {
   cost: number;
   priced: number;
   held: number;
+  /** Money put in less money taken out so far, where the source tracks it. */
+  netIn?: number;
 };
 
 type SeriesPoint = {
@@ -42,6 +44,7 @@ type SeriesPoint = {
   marketValue: number | null;
   itemsHeld: number;
   itemsWithPrice: number;
+  netIn?: number;
 };
 
 /** Every snapshot, with market value and cost basis side by side. */
@@ -52,6 +55,7 @@ export function toTimeline(data: ReadonlyArray<SeriesPoint>): TimelinePoint[] {
     cost: d.costBasis,
     priced: d.itemsWithPrice,
     held: d.itemsHeld,
+    ...(d.netIn != null ? { netIn: d.netIn } : {}),
   }));
 }
 
@@ -129,6 +133,21 @@ export function changeOver(
     abs: last - first,
     pct: first !== 0 ? (last - first) / Math.abs(first) : null,
   };
+}
+
+/**
+ * Split a change in value into what you added (deposits less withdrawals) and what prices did. The percentage is
+ * the price part over the money that was at work: the starting value plus anything added. Without this, putting in
+ * $50,000 would read as a $50,000 gain.
+ */
+export function splitChange(
+  first: { value: number; netIn: number },
+  last: { value: number; netIn: number },
+): { market: number; added: number; pct: number | null } {
+  const added = last.netIn - first.netIn;
+  const market = last.value - first.value - added;
+  const base = first.value + Math.max(0, added);
+  return { market, added, pct: base > 0 ? market / base : null };
 }
 
 /**

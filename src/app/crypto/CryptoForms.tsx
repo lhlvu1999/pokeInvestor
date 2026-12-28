@@ -10,11 +10,11 @@ import { CoinPicker } from "./CoinPicker";
 
 const today = () => new Date().toISOString().slice(0, 10);
 
-export function AddCryptoTransactionForm() {
+export function AddCryptoTransactionForm({ initialCoin = null }: { initialCoin?: CoinHit | null }) {
   const router = useRouter();
   const toast = useToast();
   const [pending, start] = useTransition();
-  const [coin, setCoin] = useState<CoinHit | null>(null);
+  const [coin, setCoin] = useState<CoinHit | null>(initialCoin);
   const [type, setType] = useState<"buy" | "sell">("buy");
   const [quantity, setQuantity] = useState("");
   const [amount, setAmount] = useState("");
@@ -79,11 +79,11 @@ export function AddCryptoTransactionForm() {
   );
 }
 
-export function AddCryptoWatchForm() {
+export function AddCryptoWatchForm({ initialCoin = null }: { initialCoin?: CoinHit | null }) {
   const router = useRouter();
   const toast = useToast();
   const [pending, start] = useTransition();
-  const [coin, setCoin] = useState<CoinHit | null>(null);
+  const [coin, setCoin] = useState<CoinHit | null>(initialCoin);
   const [direction, setDirection] = useState<"below" | "above">("below");
   const [target, setTarget] = useState("");
   const [error, setError] = useState<string | null>(null);

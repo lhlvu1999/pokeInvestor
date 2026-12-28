@@ -354,4 +354,43 @@ export const SCHEMA_STATEMENTS: string[] = [
      alerted_at timestamptz
    )`,
   `CREATE INDEX IF NOT EXISTS crypto_watches_asset_idx ON crypto_watches (asset_id)`,
+
+  // Crypto: your target mix and your own per-coin notes.
+  `CREATE TABLE IF NOT EXISTS crypto_targets (
+     asset_id text PRIMARY KEY REFERENCES crypto_assets(id) ON DELETE CASCADE,
+     target_pct double precision NOT NULL,
+     updated_at timestamptz NOT NULL DEFAULT now()
+   )`,
+  `CREATE TABLE IF NOT EXISTS crypto_plans (
+     asset_id text PRIMARY KEY REFERENCES crypto_assets(id) ON DELETE CASCADE,
+     horizon text NOT NULL,
+     thesis text NOT NULL DEFAULT '',
+     exit_if text NOT NULL DEFAULT '',
+     review_on date,
+     updated_at timestamptz NOT NULL DEFAULT now()
+   )`,
+
+  // Crypto: saved daily prices, so charts do not need CoinGecko on every visit.
+  `CREATE TABLE IF NOT EXISTS crypto_price_history (
+     coin_id text NOT NULL,
+     day date NOT NULL,
+     price_usd double precision NOT NULL,
+     PRIMARY KEY (coin_id, day)
+   )`,
+  `CREATE TABLE IF NOT EXISTS crypto_history_meta (
+     coin_id text PRIMARY KEY,
+     fetched_at timestamptz NOT NULL DEFAULT now()
+   )`,
+
+  // Crypto simulator: daily closes from each coin's first day (Binance), kept for good.
+  `CREATE TABLE IF NOT EXISTS crypto_long_history (
+     coin_id text NOT NULL,
+     day date NOT NULL,
+     price_usd double precision NOT NULL,
+     PRIMARY KEY (coin_id, day)
+   )`,
+  `CREATE TABLE IF NOT EXISTS crypto_long_meta (
+     coin_id text PRIMARY KEY,
+     fetched_at timestamptz NOT NULL DEFAULT now()
+   )`,
 ];

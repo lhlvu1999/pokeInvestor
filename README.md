@@ -430,9 +430,11 @@ PATH=/path/to/node/bin:/usr/bin:/bin
 Run `npm run backup` once by hand first: it creates the folder, and if macOS asks for
 permission to reach it, that is the moment to say yes.
 
-A backup holds what you bought and sold, items, pictures, price history, the watchlist and
-settings. It leaves out what can be fetched again (the catalogue, creator-video results,
-Japan vs US lookups) and the PriceCharting token. A copy of your finances is a file you should
+A backup holds what you bought and sold, items, pictures, price history, the watchlist, your crypto
+(coins, buys and sells, price watches, target mix and notes) and settings. It leaves out what can be
+fetched again (the catalogue, creator-video results, Japan vs US lookups, saved coin prices) and the
+PriceCharting token. A test fails when a new table is neither backed up nor listed as left out on purpose.
+Backups made before crypto was added restore as before; they have no crypto in them. A copy of your finances is a file you should
 keep somewhere only you can read; do not put it in the project or share it.
 
 ## Sell targets
@@ -626,6 +628,35 @@ on every read, so edits and out-of-order entries are handled without stored
 snapshots. The pipeline has its own tested copy of the replay
 (`pipeline/src/poke_pipeline/replay.py`), checked against the app's with shared
 vectors.
+
+## Crypto
+
+The **CRYPTO** section tracks coins you hold or watch, in US dollars: a portfolio with a value-versus-cost
+chart (also on the dashboard), a market overview, a research page and a comparison for any coin, an analysis
+of your holdings, and a plan page for your own target mix and notes. Prices and history come from
+[CoinGecko](https://www.coingecko.com/en/api). Nothing there is advice; it describes what you hold and have done.
+
+- **Rate limits.** CoinGecko without a key allows about 5 calls a minute, shared per internet address. A free
+  Demo key allows about 100 a minute: create one at coingecko.com/en/api and set `COINGECKO_API_KEY`
+  (in `.env`, and in Vercel's environment variables when deployed). Restart the app after setting it.
+- **Saved daily prices.** A year of daily prices per coin is kept in the database (`crypto_price_history`), so
+  charts and analysis open without asking CoinGecko every time. Saved prices count as fresh for 3 hours; after
+  that they are refreshed, a few coins a minute at most. If CoinGecko is rate-limiting, the saved prices are shown
+  with a note saying how old they are. The daily scheduled refresh (`/api/cron/refresh-prices`) also brings the
+  saved prices of coins you hold or watch up to date, spaced to stay inside the limit.
+- **Simulator.** The Simulator page looks back at what buying a coin would have done, and lets you compare several ways
+  of buying on the same chart: all at once, dollar-cost averaging (weekly to quarterly, spread over the whole period or
+  just the first months, with an optional share bought on day one), value averaging, buying only on dips, and a trend
+  rule (hold while above the 200-day average). Every plan starts with the whole amount as cash and is judged on what that
+  amount was worth, so they compare fairly; a fee is taken from every buy and sell. It also shows how each length of
+  time (30 days to 4 years) has turned out across all start days, and lets you type your own what-if percentages.
+  "Explore any day" shows, for any date, the money put in against what it was worth, with average cost, drawdown and every
+  trade (CSV download). "If you had started on a different day" replays each plan from many start dates, to show whether a
+  result was typical. Rules that react to price decide on one day's close and trade at the next, so they never peek ahead. It replays history only: it makes no forecast and gives no advice. Years of daily closes
+  come from Binance's free public market data (USDT pairs, a short verified list of major coins matched by CoinGecko id)
+  and are kept in the database (`crypto_long_history`), then topped up every few hours. Binance refuses some countries; if
+  your server is in one, the simulator says so. For tests, `BINANCE_API_BASE` points it elsewhere.
+- **Setting up.** New tables arrive with `npm run db:migrate` (or Admin -> Sync schema).
 
 ## Where market prices come from
 

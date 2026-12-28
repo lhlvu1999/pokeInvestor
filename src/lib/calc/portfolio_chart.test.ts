@@ -5,6 +5,7 @@ import {
   niceTicks,
   pointsInRange,
   smoothPath,
+  splitChange,
   thinPoints,
   toTimeline,
   valueDomain,
@@ -193,6 +194,25 @@ describe("smoothPath", () => {
     );
     expect(Math.min(...ys)).toBeGreaterThanOrEqual(20);
     expect(Math.max(...ys)).toBeLessThanOrEqual(100);
+  });
+});
+
+describe("splitChange", () => {
+  it("does not call money you added a gain", () => {
+    // $2,000 became $77,000 after adding $78,000: prices lost $3,000.
+    const r = splitChange({ value: 2_000, netIn: 2_500 }, { value: 77_000, netIn: 80_500 });
+    expect(r.added).toBe(78_000);
+    expect(r.market).toBe(-3_000);
+    expect(r.pct).toBeCloseTo(-3_000 / 80_000);
+  });
+  it("matches a plain change when nothing was added", () => {
+    expect(splitChange({ value: 100, netIn: 80 }, { value: 120, netIn: 80 })).toEqual({ market: 20, added: 0, pct: 0.2 });
+  });
+  it("does not call money taken out a loss", () => {
+    expect(splitChange({ value: 100, netIn: 100 }, { value: 60, netIn: 50 })).toEqual({ market: 10, added: -50, pct: 0.1 });
+  });
+  it("has no percentage with nothing at work", () => {
+    expect(splitChange({ value: 0, netIn: 0 }, { value: 0, netIn: 0 }).pct).toBeNull();
   });
 });
 

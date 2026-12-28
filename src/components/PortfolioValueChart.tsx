@@ -9,6 +9,7 @@ import {
   niceTicks,
   pointsInRange,
   smoothPath,
+  splitChange,
   thinPoints,
   toTimeline,
   valueDomain,
@@ -37,8 +38,9 @@ function signed(amount: number, currency: string): string {
   return `${amount > 0 ? "+" : amount < 0 ? "−" : ""}${formatAmount(Math.abs(amount), currency)}`;
 }
 
-const ORANGE = "#ff7a1a";
-const BLUE = "#60a5fa";
+// The value line takes the theme accent; cost is a quieter grey-blue (both set in globals.css).
+const ORANGE = "var(--chart-line)";
+const BLUE = "var(--chart-cost)";
 const HEIGHT = 240;
 const PAD_TOP = 14;
 const PAD_BOTTOM = 14;
@@ -112,6 +114,17 @@ export function PortfolioValueChart({ data, currency, bridges = [] }: Props) {
     (p) => mainOf(p) != null,
   );
   const change = changeOver(rangeMain.map((p) => ({ v: mainOf(p) as number })));
+  // Where the money put in is tracked, the headline is what prices did; what you added is said separately.
+  const a0 = rangeMain[0];
+  const a1 = rangeMain[rangeMain.length - 1];
+  const split =
+    hasMarket && rangeMain.length >= 2 && a0.netIn != null && a1.netIn != null
+      ? splitChange(
+          { value: a0.market as number, netIn: a0.netIn },
+          { value: a1.market as number, netIn: a1.netIn },
+        )
+      : null;
+  const headline = split ? { abs: split.market, pct: split.pct } : change;
   // The change is not all performance: stock bought or sold, a change of price source,
   // and items that had no price at the start all move it too. Split it up.
   const bridge =
@@ -227,8 +240,8 @@ export function PortfolioValueChart({ data, currency, bridges = [] }: Props) {
   const tipW = 224;
   const tipLeft = Math.min(Math.max(hx - tipW / 2, 0), width - tipW);
 
-  const up = (change?.abs ?? 0) > 0;
-  const down = (change?.abs ?? 0) < 0;
+  const up = (headline?.abs ?? 0) > 0;
+  const down = (headline?.abs ?? 0) < 0;
   const changeColor = up
     ? "text-emerald-600 dark:text-emerald-400"
     : down
@@ -239,20 +252,37 @@ export function PortfolioValueChart({ data, currency, bridges = [] }: Props) {
   return (
     <div className="w-full">
       <div className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-1 px-1 text-sm">
-        {change && (
+        {headline && (
           <>
+            {split && <span className="text-zinc-500">Prices moved it</span>}
             <span className={`font-medium tabular-nums ${changeColor}`}>
               {sign}
-              {formatAmount(Math.abs(change.abs), currency)}
-              {change.pct != null && (
+              {formatAmount(Math.abs(headline.abs), currency)}
+              {headline.pct != null && (
                 <>
                   {" "}
                   ({sign}
-                  {Math.abs(change.pct * 100).toFixed(2)}%)
+                  {Math.abs(headline.pct * 100).toFixed(2)}%)
                 </>
               )}
             </span>
-            <span className="text-zinc-500">{phrase}</span>
+            <span className="text-zinc-500">
+              {phrase}
+              {split && Math.abs(split.added) >= 1 && (
+                <>
+                  ; you {split.added > 0 ? "added" : "took out"}{" "}
+                  <span className="tabular-nums">
+                    {formatAmount(Math.abs(split.added), currency)}
+                  </span>
+                </>
+              )}
+              {bridge && bridge.market !== 0 && (
+                <>
+                  , of which prices moved{" "}
+                  <span className="tabular-nums">{signed(bridge.market, currency)}</span>
+                </>
+              )}
+            </span>
           </>
         )}
         <Link
@@ -357,7 +387,7 @@ export function PortfolioValueChart({ data, currency, bridges = [] }: Props) {
           width={width}
           height={HEIGHT}
           viewBox={`0 0 ${width} ${HEIGHT}`}
-          className="block touch-pan-y select-none"
+          className="block max-w-full touch-pan-y select-none"
           role="img"
           aria-label={`Portfolio value and cost ${phrase}`}
         >
