@@ -65,7 +65,7 @@ export default async function AdminPage() {
         <SyncSchemaSection />
       </Card>
 
-      <Card className="p-5">
+      <Card className="p-5" id="pipeline">
         <h2 className="font-medium mb-1">Pipeline jobs</h2>
         <p className="text-sm text-zinc-600 dark:text-zinc-300 mb-3">
           Start a job of the Python pipeline from here instead of waiting for
@@ -73,8 +73,9 @@ export default async function AdminPage() {
         </p>
         <PipelineSection
           phases={PIPELINE_PHASES}
+          where={pipeline.mode === "local" ? "local" : "remote"}
           state={
-            pipeline.mode === "on"
+            pipeline.mode === "on" || pipeline.mode === "local"
               ? null
               : pipeline.mode === "broken"
                 ? { kind: "broken", reason: pipeline.reason }

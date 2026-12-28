@@ -839,7 +839,15 @@ alerts, weekly summary). It saves waiting for the schedule. Each job runs to the
 reports back (a few seconds to a few minutes; the pipeline's own limit is 5 minutes), and only one runs at
 a time.
 
-It needs to know where the pipeline is. Set these where the **app** runs (both stay on the server and are
+**On your own computer** there is nothing to set up: with no `PIPELINE_URL`, **Run now** runs the job as
+`uv run poke-pipeline <job>` from the `pipeline/` folder next to the app (it needs `uv` installed and the
+pipeline's own settings, such as `DATABASE_URL`, as for a terminal run) and shows the end of its output,
+including when it fails. The job name must be on the fixed list and no shell is involved. Local mode is
+off on Vercel, and `PIPELINE_LOCAL=off` turns it off anywhere else. Note that the jobs do real work
+(the catalogue sync and YouTube jobs write to your database, alerts post to your webhook), exactly as when
+run from a terminal.
+
+For a deployed pipeline, the app calls it over the web instead. It needs to know where the pipeline is. Set these where the **app** runs (both stay on the server and are
 never sent to the browser):
 
 ```

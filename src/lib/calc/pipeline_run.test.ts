@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   PIPELINE_PHASES,
   isPipelinePhase,
+  localCommand,
   outcomeOf,
+  outputTail,
   phaseUrl,
   readPipelineConfig,
 } from "./pipeline_run";
@@ -47,13 +49,33 @@ describe("isPipelinePhase", () => {
 });
 
 describe("readPipelineConfig", () => {
-  it("is off with neither setting", () => {
-    expect(readPipelineConfig({})).toEqual({ mode: "off" });
+  it("runs jobs locally with neither setting, on a computer of your own", () => {
+    expect(readPipelineConfig({})).toEqual({ mode: "local" });
     expect(
       readPipelineConfig({ PIPELINE_URL: " ", PIPELINE_CRON_SECRET: "" }),
-    ).toEqual({
+    ).toEqual({ mode: "local" });
+  });
+
+  it("is off with neither setting on Vercel, or when local is turned off", () => {
+    expect(readPipelineConfig({ VERCEL: "1" })).toEqual({ mode: "off" });
+    expect(readPipelineConfig({ PIPELINE_LOCAL: "off" })).toEqual({
       mode: "off",
     });
+    expect(readPipelineConfig({ PIPELINE_LOCAL: "OFF" })).toEqual({
+      mode: "off",
+    });
+    expect(readPipelineConfig({ PIPELINE_LOCAL: "on" })).toEqual({
+      mode: "local",
+    });
+  });
+
+  it("prefers the web address when it is set, even on a computer of your own", () => {
+    expect(
+      readPipelineConfig({
+        PIPELINE_URL: "https://p.app",
+        PIPELINE_CRON_SECRET: SECRET,
+      }).mode,
+    ).toBe("on");
   });
 
   it("is on with both, and tidies the address", () => {
@@ -111,6 +133,33 @@ describe("readPipelineConfig", () => {
       PIPELINE_CRON_SECRET: SECRET,
     });
     expect(JSON.stringify(c)).not.toContain(SECRET);
+  });
+});
+
+describe("localCommand", () => {
+  it("is the pipeline command for a listed job, as separate arguments", () => {
+    expect(localCommand("catalog-sync")).toEqual({
+      cmd: "uv",
+      args: ["run", "poke-pipeline", "catalog-sync"],
+    });
+  });
+  it("is null for anything not on the list, so nothing else can be run", () => {
+    expect(localCommand("all")).toBeNull();
+    expect(localCommand("insights; rm -rf /")).toBeNull();
+    expect(localCommand("--help")).toBeNull();
+  });
+});
+
+describe("outputTail", () => {
+  it("keeps the last lines", () => {
+    const text = Array.from({ length: 30 }, (_, i) => `line ${i}`).join("\n");
+    const t = outputTail(text, 3);
+    expect(t).toBe("line 27\nline 28\nline 29");
+  });
+  it("caps the length and ignores trailing blank lines and carriage returns", () => {
+    expect(outputTail("a\r\nb\r\n\n\n")).toBe("a\nb");
+    expect(outputTail("x".repeat(5000), 12, 100)).toHaveLength(100);
+    expect(outputTail("")).toBe("");
   });
 });
 

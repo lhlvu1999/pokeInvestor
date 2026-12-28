@@ -65,7 +65,13 @@ export function isPipelinePhase(key: unknown): key is string {
 export const MIN_PIPELINE_SECRET_LENGTH = 16;
 
 export type PipelineConfig =
+  /** Not connected, and not somewhere the job can be run on this machine either. */
   | { mode: "off" }
+  /**
+   * No web address, but the app is running on a computer of your own: a job is run as the
+   * `poke-pipeline` command from the pipeline folder instead.
+   */
+  | { mode: "local" }
   | { mode: "broken"; reason: string }
   | { mode: "on"; baseUrl: string; secret: string };
 
@@ -75,7 +81,14 @@ export function readPipelineConfig(
 ): PipelineConfig {
   const rawUrl = (env.PIPELINE_URL ?? "").trim();
   const secret = env.PIPELINE_CRON_SECRET ?? "";
-  if (rawUrl === "" && secret.trim() === "") return { mode: "off" };
+  if (rawUrl === "" && secret.trim() === "") {
+    // On Vercel there is no pipeline folder to run a command in. `PIPELINE_LOCAL=off` turns it off
+    // anywhere else too.
+    const onVercel = (env.VERCEL ?? "") !== "";
+    return onVercel || (env.PIPELINE_LOCAL ?? "").toLowerCase() === "off"
+      ? { mode: "off" }
+      : { mode: "local" };
+  }
   if (rawUrl === "")
     return { mode: "broken", reason: "PIPELINE_URL is not set." };
   if (secret.trim() === "")
@@ -105,6 +118,26 @@ export function readPipelineConfig(
     baseUrl: url.origin + url.pathname.replace(/\/+$/, ""),
     secret,
   };
+}
+
+/** The command and arguments that run one job on this machine, or null for a name not on the list. */
+export function localCommand(
+  phase: string,
+): { cmd: string; args: string[] } | null {
+  return isPipelinePhase(phase)
+    ? { cmd: "uv", args: ["run", "poke-pipeline", phase] }
+    : null;
+}
+
+/** The last few lines of a command's output, never more than `max` characters. */
+export function outputTail(text: string, lines = 12, max = 1500): string {
+  const tail = text
+    .replace(/\r/g, "")
+    .trimEnd()
+    .split("\n")
+    .slice(-lines)
+    .join("\n");
+  return tail.length > max ? tail.slice(tail.length - max) : tail;
 }
 
 /** The address that runs one job, or null for a name not on the list. */
