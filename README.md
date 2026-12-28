@@ -80,6 +80,7 @@ For a clean demo with sample Charizard / Pikachu data, use
 | `npm run db:generate`                | Generate a new SQL migration from `schema.ts`                                                                                                     |
 | `npm run db:migrate`                 | Apply pending migrations, then bring the schema fully up to date (the same idempotent statements as the admin page's "Sync schema") and verify it |
 | `npm run check:schema`               | List any table or column the code expects but the database lacks (read-only)                                                                      |
+| `npm run wifi`                       | Serve the app to the other devices on your Wi-Fi; needs a password (see Use it on your Wi-Fi) |
 | `npm run backup`                     | Write a backup file to `~/PokeInvestorBackups` and keep the newest 30 (see Backups)                                                               |
 | `npm run refresh-prices`             | Refresh market prices for what you hold, without the web app (see Refreshing prices on a schedule)                                                |
 | `npm run smoke`                      | With the app running, visit every page and download and report any that fail (read-only)                                                          |
@@ -513,6 +514,22 @@ what your stock is worth. On the public ntfy.sh server a topic name is the only 
 others from reading it, so pick a long random one and treat it like a password, or run your own
 ntfy server. Slack and Discord messages sit in your workspace's history.
 
+## Use it on your Wi-Fi
+
+Your phone, tablet or another computer can use the app while this computer runs it:
+
+1. Put a password in `.env`: `APP_PASSWORD=` and at least 8 characters (see **Access** above).
+2. Run `npm run wifi`. It builds the app, prints the addresses to open (on a Mac the short name
+   `http://poke.local`, and always one like `http://192.168.1.20:3000`) and serves it. `npm run wifi -- --no-build` starts the last build again without waiting.
+3. Open that address on the other device and sign in.
+
+It refuses to start without a password. It works while this computer is awake with Docker running, and only
+on the same Wi-Fi. The short name follows the computer when its address changes; for another name, set
+`APP_WIFI_NAME=cards` in `.env` to get `http://cards.local`. Some older Android phones do not understand
+`.local` names: use the number address there. The
+traffic is not encrypted, so use it at home rather than on shared or public Wi-Fi. The database accepts
+connections from this computer only (`docker-compose.yml`), so the password protects everything.
+
 ## Install on your phone
 
 The app can be added to a phone's home screen, so it opens in its own window with its own
@@ -558,7 +575,7 @@ src/
                           price sources, value bridge, PSA, SNKRDUNK checks
     server/               Database loaders and server actions
     currency.ts, fx.ts, ebay.ts, pricecharting.ts, csv.ts, ...
-scripts/                  smoke.ts, backup.ts, refresh-prices.ts, check-schema.ts, check-vision.ts,
+scripts/                  smoke.ts, serve-wifi.ts, backup.ts, refresh-prices.ts, check-schema.ts, check-vision.ts,
                           gen-replay-vectors.ts
 pipeline/                 Python pipeline: see pipeline/README.md
 drizzle/                  The original SQL migrations (later changes are in
