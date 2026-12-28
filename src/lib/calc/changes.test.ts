@@ -13,9 +13,10 @@ import {
 const H = 3_600_000;
 const NOW = new Date("2026-11-23T12:00:00Z");
 const ago = (hours: number) => new Date(NOW.getTime() - hours * H);
-const pt = (hours: number, priceCents: number) => ({
+const pt = (hours: number, priceCents: number, source?: string) => ({
   fetchedAt: ago(hours),
   priceCents,
+  ...(source ? { source } : {}),
 });
 const day = windowBounds("day", NOW);
 const week = windowBounds("week", NOW);
@@ -82,7 +83,120 @@ describe("priceMoveInWindow", () => {
   });
 });
 
+describe("priceMoveInWindow across price sources", () => {
+  it("is not a move when the price now comes from another source", () => {
+    const r = priceMoveInWindow(
+      [pt(30, 1000, "ebay"), pt(2, 600, "snkrdunk")],
+      day.start,
+      day.end,
+    );
+    expect(r).toEqual({
+      kind: "source_changed",
+      fromCents: 1000,
+      toCents: 600,
+      fromSource: "ebay",
+      toSource: "snkrdunk",
+    });
+  });
+  it("is still a move when the source stayed the same", () => {
+    const r = priceMoveInWindow(
+      [pt(30, 1000, "ebay"), pt(2, 900, "ebay")],
+      day.start,
+      day.end,
+    );
+    expect(r.kind).toBe("moved");
+  });
+  it("is still a move when a source was not recorded on one of the prices", () => {
+    expect(
+      priceMoveInWindow([pt(30, 1000), pt(2, 900, "ebay")], day.start, day.end)
+        .kind,
+    ).toBe("moved");
+  });
+});
+
 describe("summarizeValueChange", () => {
+  const held0 = (o: Partial<HeldInput> & { itemId: string }): HeldInput => ({
+    name: o.itemId,
+    imageUrl: null,
+    quantity: 1,
+    currency: "VND",
+    history: [],
+    ...o,
+  });
+
+  it("keeps a change of price source out of the gains and losses", () => {
+    const v = summarizeValueChange(
+      [
+        held0({
+          itemId: "switched",
+          quantity: 2,
+          history: [pt(30, 1000, "ebay"), pt(2, 600, "snkrdunk")],
+        }),
+        held0({
+          itemId: "switched2",
+          history: [pt(30, 500, "ebay"), pt(2, 400, "snkrdunk")],
+        }),
+        held0({
+          itemId: "real",
+          history: [pt(30, 100, "tcgplayer"), pt(2, 130, "tcgplayer")],
+        }),
+      ],
+      day.start,
+      day.end,
+      identity,
+    );
+    expect(v.impact).toBe(30);
+    expect(v.moved).toBe(1);
+    expect(v.movers.map((m) => m.itemId)).toEqual(["real"]);
+    expect(v.switched).toEqual({
+      count: 2,
+      impact: 2 * (600 - 1000) + (400 - 500),
+      mostly: "eBay → SNKRDUNK",
+    });
+  });
+
+  it("names the pair most items switched between", () => {
+    const v = summarizeValueChange(
+      [
+        held0({ itemId: "a", history: [pt(30, 10, "ebay"), pt(2, 8, "tcgplayer")] }),
+        held0({ itemId: "b", history: [pt(30, 10, "ebay"), pt(2, 8, "tcgplayer")] }),
+        held0({ itemId: "c", history: [pt(30, 10, "ebay"), pt(2, 8, "snkrdunk")] }),
+      ],
+      day.start,
+      day.end,
+      identity,
+    );
+    expect(v.switched.mostly).toBe("eBay → TCGplayer");
+  });
+
+  it("leaves a switched item out when it cannot be converted", () => {
+    const v = summarizeValueChange(
+      [
+        held0({
+          itemId: "usd",
+          currency: "USD",
+          history: [pt(30, 10, "ebay"), pt(2, 8, "snkrdunk")],
+        }),
+      ],
+      day.start,
+      day.end,
+      (m, c) => (c === "USD" ? null : m),
+    );
+    expect(v.switched.count).toBe(0);
+  });
+
+  it("has nothing switched when nothing changed source", () => {
+    const v = summarizeValueChange(
+      [held0({ itemId: "a", history: [pt(30, 10, "ebay"), pt(2, 12, "ebay")] })],
+      day.start,
+      day.end,
+      identity,
+    );
+    expect(v.switched).toEqual({ count: 0, impact: 0, mostly: null });
+  });
+});
+
+describe("summarizeValueChange (basics)", () => {
   const held = (o: Partial<HeldInput> & { itemId: string }): HeldInput => ({
     name: o.itemId,
     imageUrl: null,

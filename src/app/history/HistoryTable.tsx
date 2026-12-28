@@ -2,9 +2,30 @@
 
 import { ItemLink } from "@/components/ItemDrawer";
 import Link from "next/link";
-import { useEffect, useMemo, useState, useTransition } from "react";
+import {
+  Fragment,
+  useEffect,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+  useTransition,
+} from "react";
 import { ShowMore } from "@/components/ShowMore";
+import {
+  PRODUCT_KIND_LABELS,
+  productKind,
+  type ProductKind,
+} from "@/lib/calc/product_kind";
+import { historyTotals } from "@/lib/calc/history_totals";
+import { inDayRange, isDayKey } from "@/lib/calc/history_filter";
 import { rowWindow } from "@/lib/calc/row_window";
+import {
+  groupRepeats,
+  isRepeat,
+  selectionOf,
+  ungrouped,
+  type RowGroup,
+} from "@/lib/calc/history_groups";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Button, Card, Checkbox, Select, TextInput } from "@/components/ui";
 import { useToast } from "@/components/Toast";
@@ -13,6 +34,8 @@ import type { FundingKind } from "@/lib/calc/capital";
 import { Money } from "@/components/Money";
 import { DeleteTransactionButton } from "@/app/items/[id]/DeleteTransactionButton";
 import { displayExitReason, EXIT_REASON_LABELS } from "@/lib/calc/exit_reason";
+import { marginText, saleProfit, zeroCostSale } from "@/lib/calc/sale_profit";
+import { formatAmount } from "@/lib/currency";
 
 export type HistoryRow = {
   id: string;
@@ -29,12 +52,16 @@ export type HistoryRow = {
   exitReason: string | null;
   /** How a purchase was paid for; null for sells and unknowns. */
   funding: FundingKind | null;
+  /** What the units of a sell cost (so its profit is `finalValueCents - cost`); null otherwise. */
+  cost: number | null;
 };
 
 type SortKey = "date" | "item" | "type" | "qty" | "amount";
 type SortDir = "asc" | "desc";
 type TypeFilter = "all" | "buy" | "sell" | "exit";
 type FundingFilter = "all" | FundingKind;
+type KindFilter = "all" | ProductKind;
+const KIND_ORDER = Object.keys(PRODUCT_KIND_LABELS) as ProductKind[];
 
 const FUNDING_LABELS: Record<FundingKind, string> = {
   new: "New money",
@@ -112,7 +139,28 @@ export function HistoryTable({ rows }: { rows: HistoryRow[] }) {
     const f = searchParams.get("funding");
     return f === "new" || f === "rolled" || f === "mixed" ? f : "all";
   });
+  // The days shown, from and to, both included ("" = open). They follow the dates as the browser
+  // prints them, so they are applied once the page is in the browser (see `isClient`).
+  const [fromDay, setFromDay] = useState(() => {
+    const v = searchParams.get("from");
+    return isDayKey(v) ? v : "";
+  });
+  const [toDay, setToDay] = useState(() => {
+    const v = searchParams.get("to");
+    return isDayKey(v) ? v : "";
+  });
+  const [kindFilter, setKindFilter] = useState<KindFilter>(() => {
+    const k = searchParams.get("kind");
+    return (KIND_ORDER as string[]).includes(k ?? "")
+      ? (k as ProductKind)
+      : "all";
+  });
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
+  // Repeats of one product, day and price are folded into one line unless turned off.
+  const [combine, setCombine] = useState(
+    () => searchParams.get("combine") !== "0",
+  );
+  const [open, setOpen] = useState<Set<string>>(() => new Set());
 
   // Sync state → URL (debounced for search).
   useEffect(() => {
@@ -123,6 +171,10 @@ export function HistoryTable({ rows }: { rows: HistoryRow[] }) {
       if (typeFilter !== "all") params.set("type", typeFilter);
       if (itemFilter !== "all") params.set("item", itemFilter);
       if (fundingFilter !== "all") params.set("funding", fundingFilter);
+      if (kindFilter !== "all") params.set("kind", kindFilter);
+      if (fromDay) params.set("from", fromDay);
+      if (toDay) params.set("to", toDay);
+      if (!combine) params.set("combine", "0");
       if (sortKey !== "date") params.set("sort", sortKey);
       if (sortDir !== "desc") params.set("dir", sortDir);
       const next = params.toString();
@@ -137,6 +189,10 @@ export function HistoryTable({ rows }: { rows: HistoryRow[] }) {
     typeFilter,
     itemFilter,
     fundingFilter,
+    kindFilter,
+    fromDay,
+    toDay,
+    combine,
     sortKey,
     sortDir,
     pathname,
@@ -151,6 +207,15 @@ export function HistoryTable({ rows }: { rows: HistoryRow[] }) {
       .map(([id, name]) => ({ id, name }))
       .sort((a, b) => a.name.localeCompare(b.name));
   }, [rows]);
+
+  // Folding repeats and the date range go by the viewer's own calendar day, so they wait for the
+  // browser: the server would draw the same rows under other days, and the page would not match
+  // on load.
+  const isClient = useSyncExternalStore(
+    () => () => {},
+    () => true,
+    () => false,
+  );
 
   const filteredSorted = useMemo(() => {
     const term = search.trim().toLowerCase();
@@ -169,19 +234,59 @@ export function HistoryTable({ rows }: { rows: HistoryRow[] }) {
       // Funding only describes purchases, so any funding filter hides sells.
       if (fundingFilter !== "all" && r.funding !== fundingFilter) return false;
       if (term && !r.itemName.toLowerCase().includes(term)) return false;
+      if (kindFilter !== "all" && productKind(r.itemName) !== kindFilter)
+        return false;
+      if (
+        isClient &&
+        (fromDay || toDay) &&
+        !inDayRange(r.occurredAt, fromDay || null, toDay || null)
+      )
+        return false;
       return true;
     });
     out.sort((a, b) => compare(a, b, sortKey, sortDir));
     return out;
-  }, [rows, search, typeFilter, itemFilter, fundingFilter, sortKey, sortDir]);
+  }, [
+    rows,
+    search,
+    typeFilter,
+    itemFilter,
+    fundingFilter,
+    kindFilter,
+    fromDay,
+    toDay,
+    isClient,
+    sortKey,
+    sortDir,
+  ]);
 
-  // Draw a window of the matching rows. Filters and sorting above still cover
+  // What the lines on show add up to.
+  const totals = useMemo(() => historyTotals(filteredSorted), [filteredSorted]);
+
+  const folded = isClient && combine;
+  const entries = useMemo(
+    () => (folded ? groupRepeats(filteredSorted) : ungrouped(filteredSorted)),
+    [folded, filteredSorted],
+  );
+
+  // Draw a window of the matching lines. Filters and sorting above still cover
   // every row; the window restarts whenever they change.
-  const windowKey = [search, typeFilter, itemFilter, fundingFilter, sortKey, sortDir].join("\u0000");
+  const windowKey = [
+    search,
+    typeFilter,
+    itemFilter,
+    fundingFilter,
+    kindFilter,
+    fromDay,
+    toDay,
+    combine,
+    sortKey,
+    sortDir,
+  ].join("\u0000");
   const [widen, setWiden] = useState({ key: windowKey, extra: 0 });
   const extra = widen.key === windowKey ? widen.extra : 0;
-  const win = rowWindow(filteredSorted.length, HISTORY_PAGE, extra);
-  const drawn = filteredSorted.slice(0, win.shown);
+  const win = rowWindow(entries.length, HISTORY_PAGE, extra);
+  const drawn = entries.slice(0, win.shown);
 
   function toggle(id: string) {
     setSelected((prev) => {
@@ -191,6 +296,35 @@ export function HistoryTable({ rows }: { rows: HistoryRow[] }) {
       return next;
     });
   }
+
+  function toggleGroup(g: RowGroup<HistoryRow>) {
+    const { all } = selectionOf(g, selected);
+    setSelected((prev) => {
+      const next = new Set(prev);
+      for (const r of g.rows) {
+        if (all) next.delete(r.id);
+        else next.add(r.id);
+      }
+      return next;
+    });
+  }
+
+  function toggleOpen(key: string) {
+    setOpen((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  }
+
+  /** A folded group as one row: the first transaction with the group's units, money and cost. */
+  const asRow = (g: RowGroup<HistoryRow>): HistoryRow => ({
+    ...g.rows[0],
+    quantity: g.quantity,
+    finalValueCents: g.total,
+    cost: g.cost,
+  });
 
   function onHeaderClick(key: SortKey) {
     if (sortKey === key) {
@@ -247,12 +381,71 @@ export function HistoryTable({ rows }: { rows: HistoryRow[] }) {
           <option value="rolled">{FUNDING_LABELS.rolled}</option>
           <option value="mixed">{FUNDING_LABELS.mixed}</option>
         </Select>
+        <Select
+          value={kindFilter}
+          onChange={(e) => setKindFilter(e.target.value as KindFilter)}
+          className="flex-1 min-w-[140px] sm:flex-none"
+          aria-label="Kind filter"
+          title="The kind of product, read from the item's name"
+        >
+          <option value="all">All kinds</option>
+          {KIND_ORDER.map((k) => (
+            <option key={k} value={k}>
+              {PRODUCT_KIND_LABELS[k]}
+            </option>
+          ))}
+        </Select>
+        <div className="flex flex-wrap items-center gap-1.5 text-sm text-zinc-600 dark:text-zinc-300">
+          <TextInput
+            type="date"
+            value={fromDay}
+            max={toDay || undefined}
+            onChange={(e) => setFromDay(e.target.value)}
+            aria-label="From day"
+            className="w-[9.5rem]"
+          />
+          <span aria-hidden>–</span>
+          <TextInput
+            type="date"
+            value={toDay}
+            min={fromDay || undefined}
+            onChange={(e) => setToDay(e.target.value)}
+            aria-label="To day"
+            className="w-[9.5rem]"
+          />
+          {(fromDay || toDay) && (
+            <button
+              type="button"
+              onClick={() => {
+                setFromDay("");
+                setToDay("");
+              }}
+              className="text-xs text-zinc-500 hover:underline"
+            >
+              clear dates
+            </button>
+          )}
+        </div>
+        <label
+          className="flex items-center gap-2 text-sm text-zinc-600 dark:text-zinc-300"
+          title="Show purchases or sales of one product, on one day, at one price, as a single line"
+        >
+          <Checkbox
+            checked={combine}
+            onChange={(e) => setCombine(e.target.checked)}
+          />
+          Combine repeats
+        </label>
         <div className="text-xs text-zinc-500 ml-auto">
           {filteredSorted.length === rows.length
             ? `${rows.length} transactions`
             : `${filteredSorted.length} of ${rows.length} transactions`}
+          {entries.length < filteredSorted.length &&
+            `, in ${entries.length} lines`}
         </div>
       </div>
+
+      <TotalsStrip totals={totals} />
 
       <BulkBar
         rows={rows}
@@ -289,14 +482,47 @@ export function HistoryTable({ rows }: { rows: HistoryRow[] }) {
       </div>
 
       <Card className="sm:hidden divide-y divide-zinc-200 dark:divide-zinc-800">
-        {drawn.map((r) => (
-          <MobileRow
-            key={r.id}
-            row={r}
-            selected={selected.has(r.id)}
-            onToggle={() => toggle(r.id)}
-          />
-        ))}
+        {drawn.map((g) => {
+          if (!isRepeat(g)) {
+            const r = g.rows[0];
+            return (
+              <MobileRow
+                key={r.id}
+                row={r}
+                selected={selected.has(r.id)}
+                onToggle={() => toggle(r.id)}
+              />
+            );
+          }
+          const isOpen = open.has(g.key);
+          return (
+            <Fragment key={g.key}>
+              <MobileRow
+                row={asRow(g)}
+                selected={selectionOf(g, selected).all}
+                onToggle={() => toggleGroup(g)}
+                group={{
+                  count: g.rows.length,
+                  open: isOpen,
+                  onToggleOpen: () => toggleOpen(g.key),
+                }}
+              />
+              {isOpen &&
+                g.rows.map((r) => (
+                  <div
+                    key={r.id}
+                    className="border-l-2 border-zinc-300 dark:border-zinc-700 ml-3 bg-zinc-50/60 dark:bg-zinc-900/40"
+                  >
+                    <MobileRow
+                      row={r}
+                      selected={selected.has(r.id)}
+                      onToggle={() => toggle(r.id)}
+                    />
+                  </div>
+                ))}
+            </Fragment>
+          );
+        })}
         {filteredSorted.length === 0 && (
           <div className="px-4 py-8 text-center text-sm text-zinc-500">
             No transactions match the current filters.
@@ -365,19 +591,57 @@ export function HistoryTable({ rows }: { rows: HistoryRow[] }) {
                 onClick={onHeaderClick}
               />
               <th className="px-4 py-2 font-medium text-right">Per unit</th>
+              <th
+                className="px-4 py-2 font-medium text-right"
+                title="What the sale brought in less what the units cost (by your cost method). A gift, loss or opened pack shows the cost written off."
+              >
+                Profit
+              </th>
               <th className="px-4 py-2 font-medium text-left">Note</th>
               <th className="px-4 py-2 font-medium text-right">Actions</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-zinc-200 dark:divide-zinc-800">
-            {drawn.map((r) => (
-              <Row
-                key={r.id}
-                row={r}
-                selected={selected.has(r.id)}
-                onToggle={() => toggle(r.id)}
-              />
-            ))}
+            {drawn.map((g) => {
+              if (!isRepeat(g)) {
+                const r = g.rows[0];
+                return (
+                  <Row
+                    key={r.id}
+                    row={r}
+                    selected={selected.has(r.id)}
+                    onToggle={() => toggle(r.id)}
+                  />
+                );
+              }
+              const isOpen = open.has(g.key);
+              const sel = selectionOf(g, selected);
+              return (
+                <Fragment key={g.key}>
+                  <Row
+                    row={asRow(g)}
+                    selected={sel.all}
+                    onToggle={() => toggleGroup(g)}
+                    group={{
+                      count: g.rows.length,
+                      open: isOpen,
+                      partly: sel.some,
+                      onToggleOpen: () => toggleOpen(g.key),
+                    }}
+                  />
+                  {isOpen &&
+                    g.rows.map((r) => (
+                      <Row
+                        key={r.id}
+                        row={r}
+                        selected={selected.has(r.id)}
+                        onToggle={() => toggle(r.id)}
+                        nested
+                      />
+                    ))}
+                </Fragment>
+              );
+            })}
             {filteredSorted.length === 0 && (
               <tr>
                 <td
@@ -394,10 +658,10 @@ export function HistoryTable({ rows }: { rows: HistoryRow[] }) {
 
       <ShowMore
         window={win}
-        noun="transactions"
+        noun={folded ? "lines" : "transactions"}
         pageSize={HISTORY_PAGE}
         onMore={() => setWiden({ key: windowKey, extra: extra + HISTORY_PAGE })}
-        onAll={() => setWiden({ key: windowKey, extra: filteredSorted.length })}
+        onAll={() => setWiden({ key: windowKey, extra: entries.length })}
       />
     </div>
   );
@@ -416,15 +680,64 @@ function typeLabel(row: HistoryRow): { text: string; className: string } {
   return { text: "Sell", className: "text-rose-600 dark:text-rose-400" };
 }
 
+/**
+ * What a sale made: its value less what its units cost, with the margin on that cost. For a
+ * gift, loss or opened pack the value is 0, so this is the cost written off.
+ */
+function SaleProfitCell({
+  row,
+  cost,
+  inline = false,
+}: {
+  row: HistoryRow;
+  cost: number;
+  inline?: boolean;
+}) {
+  const p = saleProfit(row.finalValueCents, cost);
+  const margin = marginText(p.margin);
+  return (
+    <span
+      className={
+        inline
+          ? "whitespace-nowrap"
+          : "inline-flex flex-col items-end leading-tight"
+      }
+      title={`The units cost ${formatAmount(cost, row.currency)}`}
+    >
+      <Money amount={p.profit} currency={row.currency} signed />
+      {margin && (
+        <span
+          className={
+            inline ? "ml-1 text-zinc-500" : "text-[10px] text-zinc-500"
+          }
+        >
+          {inline ? `(${margin})` : margin}
+        </span>
+      )}
+      {zeroCostSale(row.finalValueCents, cost) && (
+        <span
+          className={`${inline ? "ml-1" : ""} text-[10px] text-amber-700 dark:text-amber-400`}
+          title="The units of this sale were bought for nothing, so the whole amount counts as profit. If the purchase price was left out, edit that purchase."
+        >
+          {inline ? "(cost 0)" : "bought for 0"}
+        </span>
+      )}
+    </span>
+  );
+}
+
 /** A transaction as a phone-sized card (the table needs ~900px). */
 function MobileRow({
   row,
   selected,
   onToggle,
+  group,
 }: {
   row: HistoryRow;
   selected: boolean;
   onToggle: () => void;
+  /** Set when this line stands for several repeated transactions. */
+  group?: { count: number; open: boolean; onToggleOpen: () => void };
 }) {
   const label = typeLabel(row);
   return (
@@ -454,6 +767,7 @@ function MobileRow({
         <span>{new Date(row.occurredAt).toLocaleDateString()}</span>
         <span aria-hidden="true">·</span>
         <span className={label.className}>{label.text}</span>
+        {group && <RepeatBadge count={group.count} />}
         {row.type === "buy" && row.funding && (
           <>
             <span aria-hidden="true">·</span>
@@ -462,26 +776,58 @@ function MobileRow({
         )}
         <span aria-hidden="true">·</span>
         <span className="tabular-nums">
-          {row.quantity} ×{" "}
+          {group ? `${row.quantity} units at ` : `${row.quantity} × `}
           <Money
             amount={Math.round(row.finalValueCents / row.quantity)}
             currency={row.currency}
           />
+          {group ? " each" : ""}
         </span>
+        {row.type === "sell" && row.cost != null && (
+          <>
+            <span aria-hidden="true">·</span>
+            <SaleProfitCell row={row} cost={row.cost} inline />
+          </>
+        )}
       </div>
       {row.note && (
         <div className="text-xs text-zinc-500 line-clamp-2">{row.note}</div>
       )}
       <div className="flex items-center justify-end gap-1 -mr-2 -mb-1">
-        <Link
-          href={`/transactions/${row.id}/edit`}
-          className="text-xs px-2 py-2 text-zinc-600 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-zinc-100"
-        >
-          Edit
-        </Link>
-        <DeleteTransactionButton id={row.id} />
+        {group ? (
+          <button
+            type="button"
+            onClick={group.onToggleOpen}
+            aria-expanded={group.open}
+            className="text-xs px-2 py-2 text-zinc-600 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-zinc-100"
+          >
+            {group.open ? "Hide" : `Show all ${group.count}`}
+          </button>
+        ) : (
+          <>
+            <Link
+              href={`/transactions/${row.id}/edit`}
+              className="text-xs px-2 py-2 text-zinc-600 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-zinc-100"
+            >
+              Edit
+            </Link>
+            <DeleteTransactionButton id={row.id} />
+          </>
+        )}
       </div>
     </div>
+  );
+}
+
+/** "×30": this line stands for that many repeated transactions. */
+function RepeatBadge({ count }: { count: number }) {
+  return (
+    <span
+      className="rounded-full border border-zinc-300 dark:border-zinc-700 px-1.5 text-[10px] leading-4 text-zinc-600 dark:text-zinc-300 tabular-nums"
+      title={`${count} transactions, the same product, day and price`}
+    >
+      ×{count}
+    </span>
   );
 }
 
@@ -489,20 +835,43 @@ function Row({
   row,
   selected,
   onToggle,
+  group,
+  nested = false,
 }: {
   row: HistoryRow;
   selected: boolean;
   onToggle: () => void;
+  /** Set when this row stands for several repeated transactions. */
+  group?: {
+    count: number;
+    open: boolean;
+    /** Some, but not all, of its transactions are ticked. */
+    partly: boolean;
+    onToggleOpen: () => void;
+  };
+  /** A transaction listed under its opened group. */
+  nested?: boolean;
 }) {
   const reason = row.type === "sell" ? displayExitReason(row.exitReason) : null;
   const isExit = reason != null && reason !== "sold";
   return (
-    <tr className={selected ? "bg-zinc-50 dark:bg-zinc-800/40" : undefined}>
-      <td className="pl-4 pr-0 py-2 w-8">
+    <tr
+      className={
+        selected
+          ? "bg-zinc-50 dark:bg-zinc-800/40"
+          : nested
+            ? "bg-zinc-50/60 dark:bg-zinc-900/40"
+            : undefined
+      }
+    >
+      <td className={`${nested ? "pl-8" : "pl-4"} pr-0 py-2 w-8`}>
         <Checkbox
           aria-label={`Select ${row.itemName}`}
           checked={selected}
           onChange={onToggle}
+          ref={(el) => {
+            if (el) el.indeterminate = group?.partly ?? false;
+          }}
         />
       </td>
       <td className="px-4 py-2 whitespace-nowrap text-zinc-500">
@@ -529,6 +898,12 @@ function Row({
               ? EXIT_REASON_LABELS[reason]
               : "Sell"}
         </span>
+        {group && (
+          <>
+            {" "}
+            <RepeatBadge count={group.count} />
+          </>
+        )}
         {row.type === "buy" && row.funding && (
           <div className="text-[10px] text-zinc-500">
             {FUNDING_LABELS[row.funding].toLowerCase()}
@@ -545,17 +920,35 @@ function Row({
           currency={row.currency}
         />
       </td>
+      <td className="px-4 py-2 text-right tabular-nums">
+        {row.type === "sell" && row.cost != null ? (
+          <SaleProfitCell row={row} cost={row.cost} />
+        ) : null}
+      </td>
       <td className="px-4 py-2 text-zinc-500 max-w-[200px] truncate">
         {row.note ?? ""}
       </td>
       <td className="px-4 py-2 text-right whitespace-nowrap">
-        <Link
-          href={`/transactions/${row.id}/edit`}
-          className="text-xs text-zinc-600 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-zinc-100 mr-3"
-        >
-          Edit
-        </Link>
-        <DeleteTransactionButton id={row.id} />
+        {group ? (
+          <button
+            type="button"
+            onClick={group.onToggleOpen}
+            aria-expanded={group.open}
+            className="text-xs text-zinc-600 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-zinc-100"
+          >
+            {group.open ? "Hide" : `Show all ${group.count}`}
+          </button>
+        ) : (
+          <>
+            <Link
+              href={`/transactions/${row.id}/edit`}
+              className="text-xs text-zinc-600 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-zinc-100 mr-3"
+            >
+              Edit
+            </Link>
+            <DeleteTransactionButton id={row.id} />
+          </>
+        )}
       </td>
     </tr>
   );
@@ -707,4 +1100,81 @@ function BulkBar({
 function localDay(d: Date): string {
   const p = (n: number) => String(n).padStart(2, "0");
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
+/** What the lines on show add up to, one line per currency. */
+function TotalsStrip({ totals }: { totals: ReturnType<typeof historyTotals> }) {
+  if (totals.length === 0) return null;
+  const many = totals.length > 1;
+  return (
+    <div className="flex flex-col gap-1 rounded-lg border border-zinc-200 dark:border-zinc-800 px-3 py-2 text-xs text-zinc-600 dark:text-zinc-300">
+      {totals.map((t) => (
+        <div key={t.currency} className="flex flex-wrap gap-x-4 gap-y-0.5">
+          {many && <span className="font-medium">{t.currency}</span>}
+          {t.bought.lines > 0 && (
+            <span>
+              Bought{" "}
+              <span className="tabular-nums font-medium">
+                {t.bought.units.toLocaleString("en-US")}
+              </span>{" "}
+              {t.bought.units === 1 ? "unit" : "units"} for{" "}
+              <Money amount={t.bought.amount} currency={t.currency} />
+            </span>
+          )}
+          {t.sold.lines > 0 && (
+            <span>
+              Sold{" "}
+              <span className="tabular-nums font-medium">
+                {t.sold.units.toLocaleString("en-US")}
+              </span>{" "}
+              {t.sold.units === 1 ? "unit" : "units"} for{" "}
+              <Money amount={t.sold.amount} currency={t.currency} />
+              {t.sold.unknownCost < t.sold.lines && (
+                <>
+                  {" "}
+                  (profit{" "}
+                  <Money amount={t.sold.profit} currency={t.currency} signed />
+                  {t.sold.unknownCost > 0 &&
+                    `, ${t.sold.unknownCost} without a known cost left out`}
+                  )
+                </>
+              )}
+            </span>
+          )}
+          {t.bought.lines > 0 && t.sold.lines > 0 && (
+            <span title="What came in from sales less what was paid for purchases, over these lines">
+              Net cash{" "}
+              <Money
+                amount={t.sold.amount - t.bought.amount}
+                currency={t.currency}
+                signed
+              />
+            </span>
+          )}
+          {t.exits.lines > 0 && (
+            <span>
+              Gifted, lost or opened:{" "}
+              <span className="tabular-nums font-medium">
+                {t.exits.units.toLocaleString("en-US")}
+              </span>{" "}
+              {t.exits.units === 1 ? "unit" : "units"}
+              {t.exits.cost > 0 && (
+                <>
+                  {" "}
+                  (cost <Money amount={t.exits.cost} currency={t.currency} />
+                  {t.exits.amount > 0 && (
+                    <>
+                      , <Money amount={t.exits.amount} currency={t.currency} />{" "}
+                      came in
+                    </>
+                  )}
+                  )
+                </>
+              )}
+            </span>
+          )}
+        </div>
+      ))}
+    </div>
+  );
 }

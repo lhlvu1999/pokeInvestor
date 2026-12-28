@@ -14,6 +14,10 @@ import {
   type ReturnResult,
 } from "@/lib/calc/position_return";
 import { changeLabel } from "@/lib/calc/set_list";
+import { parseGroup, type Group } from "@/lib/calc/cohorts";
+import { getReturnTables } from "@/lib/server/cohorts";
+import { getDisplayCurrency } from "@/lib/server/settings";
+import { CohortCard } from "./CohortCard";
 import {
   getPositionReturns,
   type PositionRow,
@@ -27,15 +31,22 @@ const dateLabel = (day: string) =>
     timeZone: "UTC",
   });
 
-const href = (b: Basis) =>
-  b === "purchase" ? "/analytics/returns" : `/analytics/returns?basis=${b}`;
+/** The page for a basis and a grouping; whatever is the default stays out of the address. */
+function href(b: Basis, g: Group): string {
+  const q = new URLSearchParams();
+  if (b !== "purchase") q.set("basis", b);
+  if (g !== "month") q.set("group", g);
+  const s = q.toString();
+  return s ? `/analytics/returns?${s}` : "/analytics/returns";
+}
 
 /** Best rate first, then the ones still too young, then the unmeasurable. */
 function order(a: ReturnResult, b: ReturnResult): number {
   const rank = (r: ReturnResult) =>
     r.status === "ok" ? 0 : r.status === "too_early" ? 1 : 2;
   if (rank(a) !== rank(b)) return rank(a) - rank(b);
-  if (a.status === "ok" && b.status === "ok") return b.annualized - a.annualized;
+  if (a.status === "ok" && b.status === "ok")
+    return b.annualized - a.annualized;
   if (a.status === "too_early" && b.status === "too_early") {
     return a.daysToGo - b.daysToGo;
   }
@@ -52,8 +63,14 @@ export default async function ReturnsPage({
 }: {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
-  const basis = parseBasis((await searchParams).basis);
-  const rows = await getPositionReturns(new Date());
+  const params = await searchParams;
+  const basis = parseBasis(params.basis);
+  const group = parseGroup(params.group);
+  const [rows, currency] = await Promise.all([
+    getPositionReturns(new Date()),
+    getDisplayCurrency(),
+  ]);
+  const tables = await getReturnTables(currency);
   const sorted = [...rows].sort(
     (a, b) =>
       order(a.results[basis], b.results[basis]) || a.name.localeCompare(b.name),
@@ -73,13 +90,27 @@ export default async function ReturnsPage({
   return (
     <div className="flex flex-col gap-5">
       <div>
-        <h1 className="text-2xl font-semibold tracking-tight">
-          Returns by position
-        </h1>
+        <h1 className="text-2xl font-semibold tracking-tight">Returns</h1>
+        <p className="text-xs text-zinc-500 mt-1 max-w-prose leading-relaxed">
+          What your buying has turned into, month by month, and the yearly rate
+          on each position you hold.
+        </p>
+      </div>
+
+      <CohortCard
+        group={group}
+        data={tables[group]}
+        skipped={tables.skipped}
+        currency={currency}
+        hrefFor={(g) => href(basis, g)}
+      />
+
+      <div>
+        <h2 className="text-lg font-semibold tracking-tight">By position</h2>
         <p className="text-xs text-zinc-500 mt-1 max-w-prose leading-relaxed">
           The yearly rate on each position you hold, from a starting point you
-          choose. Nothing is shown for anything under 90 days old: a yearly
-          rate worked out from a few weeks mostly measures luck.
+          choose. Nothing is shown for anything under 90 days old: a yearly rate
+          worked out from a few weeks mostly measures luck.
         </p>
       </div>
 
@@ -91,7 +122,7 @@ export default async function ReturnsPage({
           {BASES.map((b) => (
             <Link
               key={b}
-              href={href(b)}
+              href={href(b, group)}
               scroll={false}
               aria-current={b === basis ? "true" : undefined}
               className={`rounded-full border px-3 py-1 text-xs ${
@@ -111,7 +142,9 @@ export default async function ReturnsPage({
         </p>
         <p className="mt-2 text-xs text-zinc-600 dark:text-zinc-300">
           {`${counts.ok} of ${rows.length} positions have a rate on this basis`}
-          {counts.too_early > 0 ? `, ${counts.too_early} are under 90 days` : ""}
+          {counts.too_early > 0
+            ? `, ${counts.too_early} are under 90 days`
+            : ""}
           {counts.unavailable > 0
             ? `, ${counts.unavailable} can't be measured`
             : ""}
@@ -175,7 +208,10 @@ function Row({
   return (
     <tr>
       <td className="px-3 sm:px-4 py-2 min-w-0">
-        <Link href={`/items/${r.itemId}`} className="font-medium hover:underline">
+        <Link
+          href={`/items/${r.itemId}`}
+          className="font-medium hover:underline"
+        >
           {r.name}
         </Link>
         <div className="text-[11px] text-zinc-500">{`${r.held} held`}</div>

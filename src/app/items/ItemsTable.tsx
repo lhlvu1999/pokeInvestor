@@ -9,22 +9,41 @@ import { rowWindow } from "@/lib/calc/row_window";
 import { Card, Select, TextInput } from "@/components/ui";
 import { ItemThumb } from "@/components/ItemThumb";
 import { Money } from "@/components/Money";
+import { summarizePortfolio } from "@/lib/calc/portfolio";
+import {
+  PRODUCT_KIND_LABELS,
+  productKind,
+  type ProductKind,
+} from "@/lib/calc/product_kind";
 import { TagBadge } from "@/components/TagBadge";
 import type { ItemWithValuation } from "@/lib/server/items";
 import type { ConvertedItemValues } from "@/lib/calc/portfolio";
+import { RangeBar } from "@/components/RangeBar";
+import { heldFor } from "@/lib/calc/held_lots";
 import { floorStanding } from "@/lib/calc/price_floor";
+import { ageDays } from "@/lib/calc/stock_age";
 import { sellTargetStanding } from "@/lib/calc/sell_target";
+import {
+  isStalePrice,
+  priceAgeDays,
+  staleAgeShort,
+  staleAgeText,
+} from "@/lib/calc/stale_prices";
+import { activeProblem } from "@/lib/calc/price_problem";
+import { isValuedAtSale } from "@/lib/calc/snkrdunk";
 
 type SortKey =
   | "recent"
   | "name"
   | "status"
   | "held"
+  | "age"
   | "pending"
   | "sold"
   | "avgCost"
   | "stockValue"
   | "market"
+  | "range"
   | "totalSpent"
   | "realized"
   | "unrealized"
@@ -35,16 +54,20 @@ type SortDir = "asc" | "desc";
 type Row = {
   withVal: ItemWithValuation;
   conv: ConvertedItemValues;
+  /** Where its price stands in its last 90 days, 0 (the low) to 1 (the high); null when unknown. */
+  position: number | null;
 };
 
 const NUMERIC_KEYS: SortKey[] = [
   "recent",
   "held",
+  "age",
   "pending",
   "sold",
   "avgCost",
   "stockValue",
   "market",
+  "range",
   "totalSpent",
   "realized",
   "unrealized",
@@ -87,7 +110,7 @@ const STATUS_ORDER: Record<Status, number> = {
   empty: 3,
 };
 
-type StatusFilter = "all" | Status | "alerts";
+type StatusFilter = "all" | Status | "alerts" | "old-price";
 
 function parseStatusFilter(raw: string | null): StatusFilter {
   switch (raw) {
@@ -96,10 +119,21 @@ function parseStatusFilter(raw: string | null): StatusFilter {
     case "sold-out":
     case "empty":
     case "alerts":
+    case "old-price":
       return raw;
     default:
       return "all";
   }
+}
+
+type KindFilter = "all" | ProductKind;
+
+const KIND_ORDER = Object.keys(PRODUCT_KIND_LABELS) as ProductKind[];
+
+function parseKindFilter(raw: string | null): KindFilter {
+  return (KIND_ORDER as string[]).includes(raw ?? "")
+    ? (raw as ProductKind)
+    : "all";
 }
 
 function valueFor(
@@ -118,6 +152,12 @@ function valueFor(
       return STATUS_ORDER[primaryStatus(withVal.valuation)];
     case "held":
       return withVal.valuation.quantity;
+    case "age":
+      // How long the oldest unit still held has been held; nothing held sorts last when oldest
+      // comes first.
+      return withVal.oldestHeldAt
+        ? Date.now() - withVal.oldestHeldAt.getTime()
+        : -1;
     case "pending":
       return withVal.valuation.pendingQuantity;
     case "sold":
@@ -132,6 +172,9 @@ function valueFor(
       return conv.inventoryCost;
     case "market":
       return withVal.latestPrice?.priceCents ?? -1;
+    case "range":
+      // Items whose range is unknown sort below everything when highest comes first.
+      return row.position ?? -1;
     case "totalSpent":
       return conv.totalSpent;
     case "realized":
@@ -171,10 +214,16 @@ export function ItemsTable({
   items,
   converted,
   displayCurrency,
+  nowMs,
+  positions,
 }: {
   items: ItemWithValuation[];
   converted: ConvertedItemValues[];
   displayCurrency: string;
+  /** Where each held item's price stands in its last 90 days (item id → 0..1). */
+  positions: Record<string, number>;
+  /** The time the page was built, so what counts as an old price is the same on the server and in the browser. */
+  nowMs: number;
 }) {
   // Filter state is persisted in the URL so it survives refresh, can be
   // bookmarked, and is shareable. Initial values come from URL params on
@@ -200,6 +249,9 @@ export function ItemsTable({
   const [statusFilter, setStatusFilter] = useState<StatusFilter>(() =>
     parseStatusFilter(searchParams.get("status")),
   );
+  const [kindFilter, setKindFilter] = useState<KindFilter>(() =>
+    parseKindFilter(searchParams.get("kind")),
+  );
   const [activeTags, setActiveTags] = useState<string[]>(
     () =>
       searchParams
@@ -217,6 +269,7 @@ export function ItemsTable({
       const trimmed = search.trim();
       if (trimmed) params.set("q", trimmed);
       if (statusFilter !== "all") params.set("status", statusFilter);
+      if (kindFilter !== "all") params.set("kind", kindFilter);
       if (activeTags.length > 0) params.set("tags", activeTags.join(","));
       // "recent desc" is the default state — no URL params needed.
       if (sortKey !== "recent") params.set("sort", sortKey);
@@ -233,6 +286,7 @@ export function ItemsTable({
   }, [
     search,
     statusFilter,
+    kindFilter,
     activeTags,
     sortKey,
     sortDir,
@@ -268,17 +322,38 @@ export function ItemsTable({
   const sorted = useMemo(() => {
     const term = search.trim().toLowerCase();
     const rows: Row[] = items
-      .map((withVal, i) => ({ withVal, conv: converted[i] }))
+      .map((withVal, i) => ({
+        withVal,
+        conv: converted[i],
+        position: positions[withVal.item.id] ?? null,
+      }))
       .filter(({ withVal }) => {
         if (term && !withVal.item.name.toLowerCase().includes(term)) {
           return false;
         }
         if (statusFilter === "alerts") {
-          const a = alertsOf(withVal.item, withVal.valuation, withVal.latestPrice);
+          const a = alertsOf(
+            withVal.item,
+            withVal.valuation,
+            withVal.latestPrice,
+          );
           if (!a.atTarget && !a.atFloor) return false;
+        } else if (statusFilter === "old-price") {
+          if (
+            withVal.valuation.quantity <= 0 ||
+            isValuedAtSale(withVal.item) ||
+            !isStalePrice(withVal.latestPrice?.fetchedAt, new Date(nowMs))
+          )
+            return false;
         } else if (statusFilter !== "all") {
           const has = statusesOf(withVal.valuation);
           if (!has.includes(statusFilter)) return false;
+        }
+        if (
+          kindFilter !== "all" &&
+          productKind(withVal.item.name) !== kindFilter
+        ) {
+          return false;
         }
         if (activeTags.length > 0) {
           const itemTags = withVal.item.tags;
@@ -294,21 +369,46 @@ export function ItemsTable({
   }, [
     items,
     converted,
+    positions,
     sortKey,
     sortDir,
     displayCurrency,
     search,
     statusFilter,
+    kindFilter,
     activeTags,
+    nowMs,
   ]);
+
+  // How many items are of each kind (by name), for the kind filter.
+  const kindCounts = useMemo(() => {
+    const counts = new Map<ProductKind, number>();
+    for (const { item } of items) {
+      const k = productKind(item.name);
+      counts.set(k, (counts.get(k) ?? 0) + 1);
+    }
+    return counts;
+  }, [items]);
 
   const totalCount = items.length;
   const shownCount = sorted.length;
+  // What the items in view add up to, worked out the same way as the dashboard's totals.
+  const summary = useMemo(
+    () => summarizePortfolio(sorted.map((r) => r.conv)),
+    [sorted],
+  );
 
   // Draw a window of the matching items. Search, filters and sorting above still
   // cover every item; the window restarts when they change. Today's list fits in
   // one window, so this only matters as the list grows.
-  const windowKey = [search, statusFilter, activeTags.join(","), sortKey, sortDir].join("\u0000");
+  const windowKey = [
+    search,
+    statusFilter,
+    kindFilter,
+    activeTags.join(","),
+    sortKey,
+    sortDir,
+  ].join("\u0000");
   const [widen, setWiden] = useState({ key: windowKey, extra: 0 });
   const extra = widen.key === windowKey ? widen.extra : 0;
   const win = rowWindow(sorted.length, ITEMS_PAGE, extra);
@@ -335,6 +435,20 @@ export function ItemsTable({
           <option value="sold-out">Sold out only</option>
           <option value="empty">No transactions</option>
           <option value="alerts">At target or floor</option>
+          <option value="old-price">Price over a week old</option>
+        </Select>
+        <Select
+          value={kindFilter}
+          onChange={(e) => setKindFilter(e.target.value as KindFilter)}
+          aria-label="Kind filter"
+          title="The kind of product, read from the item's name"
+        >
+          <option value="all">All kinds</option>
+          {KIND_ORDER.filter((k) => (kindCounts.get(k) ?? 0) > 0).map((k) => (
+            <option key={k} value={k}>
+              {PRODUCT_KIND_LABELS[k]} ({kindCounts.get(k)})
+            </option>
+          ))}
         </Select>
         <div className="text-xs text-zinc-500 ml-auto">
           {shownCount === totalCount
@@ -426,18 +540,30 @@ export function ItemsTable({
           </button>
         )}
       </div>
+      {sorted.length > 0 && (
+        <ItemsSummary summary={summary} currency={displayCurrency} />
+      )}
       <Card className="sm:hidden divide-y divide-zinc-200 dark:divide-zinc-800">
-        {drawn.map(({ withVal: { item, valuation, latestPrice }, conv }) => (
-          <ItemCard
-            key={item.id}
-            item={item}
-            valuation={valuation}
-            latestPrice={latestPrice}
-            conv={conv}
-            displayCurrency={displayCurrency}
-            onTag={toggleTag}
-          />
-        ))}
+        {drawn.map(
+          ({
+            withVal: { item, valuation, latestPrice, oldestHeldAt },
+            conv,
+            position,
+          }) => (
+            <ItemCard
+              key={item.id}
+              item={item}
+              oldestHeldAt={oldestHeldAt}
+              position={position}
+              valuation={valuation}
+              latestPrice={latestPrice}
+              conv={conv}
+              displayCurrency={displayCurrency}
+              nowMs={nowMs}
+              onTag={toggleTag}
+            />
+          ),
+        )}
         {sorted.length === 0 && (
           <div className="px-4 py-8 text-center text-sm text-zinc-500">
             No items match the current filters.
@@ -468,6 +594,14 @@ export function ItemsTable({
               <SortHeader
                 col="held"
                 label="Held"
+                align="right"
+                sortKey={sortKey}
+                sortDir={sortDir}
+                onClick={onHeaderClick}
+              />
+              <SortHeader
+                col="age"
+                label="Oldest"
                 align="right"
                 sortKey={sortKey}
                 sortDir={sortDir}
@@ -514,6 +648,14 @@ export function ItemsTable({
                 onClick={onHeaderClick}
               />
               <SortHeader
+                col="range"
+                label="In range"
+                align="right"
+                sortKey={sortKey}
+                sortDir={sortDir}
+                onClick={onHeaderClick}
+              />
+              <SortHeader
                 col="totalSpent"
                 label={`Total spent (${displayCurrency})`}
                 align="right"
@@ -549,7 +691,11 @@ export function ItemsTable({
           </thead>
           <tbody className="divide-y divide-zinc-200 dark:divide-zinc-800">
             {drawn.map(
-              ({ withVal: { item, valuation, latestPrice }, conv }) => (
+              ({
+                withVal: { item, valuation, latestPrice, oldestHeldAt },
+                conv,
+                position,
+              }) => (
                 <tr
                   key={item.id}
                   className="hover:bg-zinc-50 dark:hover:bg-zinc-900/40"
@@ -607,6 +753,18 @@ export function ItemsTable({
                     {valuation.quantity}
                   </td>
                   <td
+                    className="px-4 py-3 text-right tabular-nums text-zinc-500 whitespace-nowrap"
+                    title={
+                      oldestHeldAt
+                        ? `The oldest unit still held was bought ${oldestHeldAt.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}`
+                        : undefined
+                    }
+                  >
+                    {oldestHeldAt
+                      ? heldFor(ageDays(oldestHeldAt, new Date(nowMs)))
+                      : "—"}
+                  </td>
+                  <td
                     className={`px-4 py-3 text-right tabular-nums ${
                       valuation.pendingQuantity > 0
                         ? "text-amber-700 dark:text-amber-400 font-medium"
@@ -642,6 +800,30 @@ export function ItemsTable({
                       amount={latestPrice?.priceCents ?? null}
                       currency={latestPrice?.currency ?? null}
                     />
+                    <OldPrice
+                      held={isValuedAtSale(item) ? 0 : valuation.quantity}
+                      priceAt={latestPrice?.fetchedAt ?? null}
+                      nowMs={nowMs}
+                      problem={
+                        activeProblem(
+                          item.priceProblem,
+                          item.priceProblemAt,
+                          latestPrice?.fetchedAt,
+                        )?.note ?? null
+                      }
+                    />
+                  </td>
+                  <td className="px-4 py-3 text-right tabular-nums whitespace-nowrap">
+                    {position != null ? (
+                      <span className="inline-flex items-center gap-2">
+                        <RangeBar position={position} />
+                        <span className="w-9 text-right text-xs text-zinc-500">
+                          {Math.round(position * 100)}%
+                        </span>
+                      </span>
+                    ) : (
+                      <span className="text-zinc-400">—</span>
+                    )}
                   </td>
                   <td className="px-4 py-3 text-right tabular-nums">
                     <Money
@@ -707,7 +889,9 @@ const MOBILE_SORTS: [SortKey, string][] = [
   ["unrealized", "Unrealized"],
   ["realized", "Realized"],
   ["held", "Held"],
+  ["age", "Oldest stock"],
   ["market", "Market price"],
+  ["range", "Position in range"],
   ["avgCost", "Avg cost"],
   ["totalSpent", "Total spent"],
   ["status", "Status"],
@@ -777,19 +961,54 @@ function AlertFlags({
 }
 
 /** One item as a phone-sized card: the numbers that matter, no sideways scroll. */
+/**
+ * How old a held item's price is, when it is a week old or more: a price that is never
+ * refreshed is still counted at full value in every total, so its age is shown beside it.
+ */
+function OldPrice({
+  held,
+  priceAt,
+  nowMs,
+  problem,
+}: {
+  held: number;
+  priceAt: Date | null;
+  nowMs: number;
+  /** Why the last refresh could not update this price, when it recorded one. */
+  problem: string | null;
+}) {
+  const now = new Date(nowMs);
+  if (held <= 0 || !isStalePrice(priceAt, now)) return null;
+  const days = priceAgeDays(priceAt as Date, now);
+  return (
+    <span
+      className="ml-1.5 text-[10px] font-medium text-amber-700 dark:text-amber-400"
+      title={`This price is ${staleAgeText(days)}. It is still counted at full value in your totals.${problem ? ` Why it is not updating: ${problem}` : ""}`}
+    >
+      {staleAgeShort(days)}
+    </span>
+  );
+}
+
 function ItemCard({
   item,
+  oldestHeldAt,
+  position,
   valuation,
   latestPrice,
   conv,
   displayCurrency,
+  nowMs,
   onTag,
 }: {
   item: ItemWithValuation["item"];
+  oldestHeldAt: ItemWithValuation["oldestHeldAt"];
+  position: number | null;
   valuation: ItemWithValuation["valuation"];
   latestPrice: ItemWithValuation["latestPrice"];
   conv: ConvertedItemValues;
   displayCurrency: string;
+  nowMs: number;
   onTag: (tag: string) => void;
 }) {
   const total = conv.realized + (latestPrice ? conv.unrealized : 0);
@@ -806,7 +1025,11 @@ function ItemCard({
         </ItemLink>
         {sub && <div className="text-xs text-zinc-500">{sub}</div>}
         <div className="flex flex-wrap gap-1 mt-1.5">
-          <AlertFlags item={item} valuation={valuation} latestPrice={latestPrice} />
+          <AlertFlags
+            item={item}
+            valuation={valuation}
+            latestPrice={latestPrice}
+          />
           {statusesOf(valuation).map((s) => (
             <StatusBadge key={s} status={s} />
           ))}
@@ -830,12 +1053,40 @@ function ItemCard({
                 +{valuation.pendingQuantity}
               </span>
             )}
+            {oldestHeldAt && (
+              <span
+                className="block text-[10px] font-normal text-zinc-500"
+                title="How long the oldest unit still held has been held"
+              >
+                oldest {heldFor(ageDays(oldestHeldAt, new Date(nowMs)))}
+              </span>
+            )}
           </CardStat>
           <CardStat label="Market">
             <Money
               amount={latestPrice?.priceCents ?? null}
               currency={latestPrice?.currency ?? null}
             />
+            <OldPrice
+              held={isValuedAtSale(item) ? 0 : valuation.quantity}
+              priceAt={latestPrice?.fetchedAt ?? null}
+              nowMs={nowMs}
+              problem={
+                activeProblem(
+                  item.priceProblem,
+                  item.priceProblemAt,
+                  latestPrice?.fetchedAt,
+                )?.note ?? null
+              }
+            />
+            {position != null && (
+              <span
+                className="block text-[10px] font-normal text-zinc-500"
+                title="Where its price stands in its last 90 days, from the low (0%) to the high (100%)"
+              >
+                {Math.round(position * 100)}% of its range
+              </span>
+            )}
           </CardStat>
           <CardStat label="Stock value">
             <Money
@@ -875,9 +1126,7 @@ function CardStat({
       <dt className="text-[10px] uppercase tracking-wide text-zinc-500">
         {label}
       </dt>
-      <dd
-        className={`tabular-nums truncate ${strong ? "font-semibold" : ""}`}
-      >
+      <dd className={`tabular-nums truncate ${strong ? "font-semibold" : ""}`}>
         {children}
       </dd>
     </div>
@@ -949,5 +1198,62 @@ function SortHeader({
         {arrow && <span className="text-[10px]">{arrow}</span>}
       </button>
     </th>
+  );
+}
+
+/** What the items in view add up to: stock, its value, and what has been made so far. */
+function ItemsSummary({
+  summary,
+  currency,
+}: {
+  summary: ReturnType<typeof summarizePortfolio>;
+  currency: string;
+}) {
+  const gainPct =
+    summary.investedPriced > 0
+      ? summary.unrealized / summary.investedPriced
+      : null;
+  const tone = (n: number) =>
+    n > 0
+      ? "text-emerald-700 dark:text-emerald-400"
+      : n < 0
+        ? "text-rose-700 dark:text-rose-400"
+        : "";
+  return (
+    <div className="flex flex-wrap gap-x-5 gap-y-1 rounded-lg border border-zinc-200 dark:border-zinc-800 px-3 py-2 text-xs text-zinc-600 dark:text-zinc-300">
+      <span>
+        <span className="tabular-nums font-medium">
+          {summary.itemsHeld.toLocaleString("en-US")}
+        </span>{" "}
+        {summary.itemsHeld === 1 ? "item" : "items"} held
+      </span>
+      <span>
+        Cost <Money amount={summary.invested} currency={currency} />
+      </span>
+      <span>
+        Worth <Money amount={summary.currentValue} currency={currency} />
+        {summary.unpricedItemsHeld > 0 && (
+          <span
+            className="text-zinc-500"
+            title={`${summary.unpricedItemsHeld} held without a market price: their cost is not counted in the value`}
+          >
+            {" "}
+            ({summary.unpricedItemsHeld} unpriced)
+          </span>
+        )}
+      </span>
+      <span className={tone(summary.unrealized)}>
+        Unrealized{" "}
+        <Money amount={summary.unrealized} currency={currency} signed />
+        {gainPct != null &&
+          ` (${gainPct >= 0 ? "+" : "−"}${Math.abs(gainPct * 100).toFixed(1)}%)`}
+      </span>
+      <span className={tone(summary.realized)}>
+        Realized <Money amount={summary.realized} currency={currency} signed />
+      </span>
+      <span className={`font-medium ${tone(summary.total)}`}>
+        Total <Money amount={summary.total} currency={currency} signed />
+      </span>
+    </div>
   );
 }

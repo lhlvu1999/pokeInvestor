@@ -13,6 +13,8 @@
     "check": "npm run typecheck && npm run lint && npm test && cd pipeline && uv run pytest -q && uv run ruff check src tests",
     "smoke": "tsx scripts/smoke.ts",
     "check:schema": "tsx --env-file=.env scripts/check-schema.ts",
+    "backup": "tsx --env-file=.env scripts/backup.ts",
+    "refresh-prices": "tsx --env-file=.env scripts/refresh-prices.ts",
     "check:vision": "tsx --env-file=.env scripts/check-vision.ts",
     "check:vision:selftest": "tsx scripts/check-vision.ts --selftest",
     "db:generate": "drizzle-kit generate",

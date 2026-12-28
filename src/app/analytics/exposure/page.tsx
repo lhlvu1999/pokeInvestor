@@ -7,7 +7,11 @@ import type { Slice } from "@/lib/calc/exposure";
 import { tone } from "@/lib/calc/format_delta";
 import { changeLabel } from "@/lib/calc/set_list";
 import { getExposure, type MoveRow } from "@/lib/server/exposure";
+import { getSellPace } from "@/lib/server/sell_pace";
 import { getDisplayCurrency } from "@/lib/server/settings";
+import { getStockAge } from "@/lib/server/stock_age";
+import { SellPaceCard } from "./SellPaceCard";
+import { StockAgeCard } from "./StockAgeCard";
 
 const pct = (share: number) => `${(share * 100).toFixed(1)}%`;
 const dateLabel = (day: string) =>
@@ -34,8 +38,12 @@ export default async function ExposurePage({
   const window = (Array.isArray(raw) ? raw[0] : raw) === "30" ? 30 : 90;
   const currency = await getDisplayCurrency();
   const e = await getExposure(currency);
+  const [pace, stockAge] =
+    e.holdings.length > 0
+      ? await Promise.all([getSellPace(e.holdings), getStockAge(e.holdings)])
+      : [null, null];
 
-  if (e.holdings.length === 0) {
+  if (e.holdings.length === 0 || !pace || !stockAge) {
     return (
       <div className="flex flex-col gap-5">
         <h1 className="text-2xl font-semibold tracking-tight">Exposure</h1>
@@ -124,6 +132,17 @@ export default async function ExposurePage({
         currency={currency}
         shown={SETS_SHOWN}
       />
+
+      {stockAge.age && (
+        <StockAgeCard
+          age={stockAge.age}
+          usual={stockAge.usual}
+          skipped={stockAge.skipped}
+          currency={currency}
+        />
+      )}
+
+      <SellPaceCard pace={pace} currency={currency} />
 
       {/* ------------------------------------------------------------ */}
       <Card className="p-4">
@@ -290,6 +309,9 @@ function SliceCard({
   return (
     <Card className="p-4">
       <h2 className="font-medium">{title}</h2>
+      <p className="text-[11px] text-zinc-500 mt-0.5">
+        Share of the stock&apos;s value, its size, and its gain on cost
+      </p>
       <Rows slices={first} currency={currency} />
       {rest.length > 0 && (
         <details className="mt-1">
@@ -319,6 +341,14 @@ function Rows({ slices, currency }: { slices: Slice[]; currency: string }) {
               <span className="font-medium">{pct(s.share)}</span>
               <span className="ml-2 text-xs text-zinc-500">
                 {formatCompactAmount(s.value, currency)}
+              </span>
+              <span
+                className={`ml-2 inline-block w-14 text-right text-xs ${
+                  s.gainPct != null ? tone(s.gainPct) : "text-zinc-400"
+                }`}
+                title="Gain on what these items cost, for those with a market price"
+              >
+                {s.gainPct != null ? changeLabel(s.gainPct) : "—"}
               </span>
             </span>
           </div>

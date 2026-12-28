@@ -13,6 +13,7 @@ import { AttentionPanel } from "@/components/dashboard/AttentionPanel";
 import { CapitalCard } from "@/components/dashboard/CapitalCard";
 import { ChangesButton } from "@/components/dashboard/ChangesPanel";
 import { MoversPanel } from "@/components/dashboard/MoversPanel";
+import { RangePanel } from "@/components/dashboard/RangePanel";
 import { PortfolioHero } from "@/components/dashboard/PortfolioHero";
 import { TopPositions } from "@/components/dashboard/TopPositions";
 import { BulkPriceRefresh } from "@/app/items/BulkPriceRefresh";
@@ -22,6 +23,7 @@ import {
   getDashboardData,
   getCashflowLines,
   getPortfolioValueSeries,
+  getValueBridges,
   rollupByTag,
   type TagRollup,
 } from "@/lib/server/portfolio";
@@ -32,7 +34,11 @@ import { getPriceFloorHits } from "@/lib/server/price_floor_hits";
 import { getDataIssues } from "@/lib/server/data_checks";
 import { pendingHoldSummary } from "@/lib/server/price_holds";
 import { getSaleGaps, type SaleGapData } from "@/lib/server/sale_gaps";
-import { gapsBySource, headlineEstimate, realizableValue } from "@/lib/calc/realizable";
+import {
+  gapsBySource,
+  headlineEstimate,
+  realizableValue,
+} from "@/lib/calc/realizable";
 import { getLastBackupAt } from "@/lib/server/backup";
 import { daysSinceBackup } from "@/lib/calc/backup";
 import { AnnualizedCard } from "@/components/dashboard/AnnualizedCard";
@@ -47,7 +53,15 @@ import { getTagContext } from "@/lib/server/set_tags";
 import { getSellCandidates } from "@/lib/server/sell_scorecard";
 import { getCostMethod, getDisplayCurrency } from "@/lib/server/settings";
 import { listWatchlist } from "@/lib/server/watchlist";
-import { watchStanding } from "@/lib/calc/watch_ask";
+import { entryStanding } from "@/lib/calc/watch_ask";
+import { auditLink } from "@/lib/calc/snkrdunk_audit";
+import { staleHoldings } from "@/lib/calc/stale_prices";
+import { isValuedAtSale } from "@/lib/calc/snkrdunk";
+import { getQuietFeed } from "@/lib/server/youtube_stats";
+import { timingSummary } from "@/lib/calc/buy_gaps";
+import { heldPositions } from "@/lib/calc/range_now";
+import { getSaleTiming } from "@/lib/server/buy_gaps";
+import { getRangesNow } from "@/lib/server/range_now";
 
 /** A sell candidate must clear this to be raised on the dashboard. Matches
  * the "red" threshold on the Insights scorecard, so the two never disagree
@@ -125,6 +139,7 @@ export default async function DashboardPage({
     saleGaps,
     lastBackupAt,
     tagContext,
+    rangeInfo,
   ] = await Promise.all([
     getCashflowLines(displayCurrency, { itemIdsFilter: cashflowItemIds }),
     getPortfolioValueSeries(displayCurrency, { fine: true }),
@@ -154,15 +169,55 @@ export default async function DashboardPage({
     safe("sell targets", () => getSellTargetHits(), []),
     safe("price floors", () => getPriceFloorHits(), []),
     safe("data checks", () => getDataIssues(), []),
-    safe("held prices", () => pendingHoldSummary(), { count: 0, names: [] as string[] }),
-    safe(
-      "sale gaps",
-      () => getSaleGaps(),
-      { samples: [], salesTotal: 0, needsRates: { sales: 0, days: [] } } as SaleGapData,
-    ),
+    safe("held prices", () => pendingHoldSummary(), {
+      count: 0,
+      names: [] as string[],
+    }),
+    safe("sale gaps", () => getSaleGaps(), {
+      samples: [],
+      salesTotal: 0,
+      needsRates: { sales: 0, days: [] },
+    } as SaleGapData),
     safe("last backup", () => getLastBackupAt(), null),
-    safe("tag context", () => getTagContext(), { setTags: [], readyToMerge: [] }),
+    safe("tag context", () => getTagContext(), {
+      setTags: [],
+      readyToMerge: [],
+    }),
+    // Where each held product's price stands in its last 90 days, beside how you have sold.
+    safe(
+      "price ranges",
+      async () => {
+        const ranges = await getRangesNow(
+          items.flatMap(({ item }) =>
+            item.catalogProductId != null ? [item.catalogProductId] : [],
+          ),
+        );
+        const held = heldPositions(
+          items.map(({ item }, i) => ({
+            itemId: item.id,
+            name: item.name,
+            imageUrl: item.imageUrl,
+            productId: item.catalogProductId,
+            quantity: converted[i].quantity,
+            hasPrice: converted[i].hasPrice,
+            marketValue: converted[i].marketValue,
+            unrealized: converted[i].unrealized,
+          })),
+          ranges,
+          new Date(),
+        );
+        const sold = timingSummary((await getSaleTiming()).timing);
+        return { held, soldTopShare: sold?.highThird ?? null };
+      },
+      null,
+    ),
   ]);
+
+  const valueBridges = await safe(
+    "value bridge",
+    () => getValueBridges(displayCurrency, portfolioSeries),
+    [],
+  );
 
   const now = new Date();
   const lastPricedAt = priceData.positions.reduce<Date | null>(
@@ -179,18 +234,46 @@ export default async function DashboardPage({
   const bullishWatch = watchlistRows.filter(
     (r) => r.bullish > 0 && r.bullish > r.bearish,
   );
-  // Cards you only watch, tracked on SNKRDUNK, whose ask is at your target today.
+  // Cards and sealed products you only watch (tracked on SNKRDUNK, or followed in the
+  // catalogue) whose price is at your target today.
   const watchAtTarget = watchlistRows.filter(
     (r) =>
-      r.entry.snkrdunkId != null &&
-      watchStanding({
-        targetCents: r.entry.targetBuyPriceCents,
-        targetCurrency: r.entry.currency,
-        askCents: r.entry.askCents,
-        askCurrency: r.entry.askCurrency,
-        askAt: r.entry.askAt,
+      entryStanding(
+        {
+          ...r.entry,
+          catalogMarketCents: r.catalog?.marketCents ?? null,
+          catalogDay: r.catalog?.day ?? null,
+        },
         now,
-      }).state === "reached",
+      )?.state === "reached",
+  );
+
+  // Held slabs whose SNKRDUNK card has a different number than the slab's name says.
+  const wrongLinks = items.filter(
+    ({ item, valuation }) =>
+      valuation.quantity > 0 &&
+      item.snkrdunkId != null &&
+      auditLink({
+        name: item.name,
+        cardNumber: item.cardNumber,
+        title: item.snkrdunkTitle,
+      }).status === "mismatch",
+  );
+
+  // The creator-video feed: its signals fade out quietly when nothing new is read.
+  const quietFeed = await safe("creator feed", () => getQuietFeed(now), null);
+
+  // Held items whose own price is old even though the refresh is running.
+  const oldHoldings = staleHoldings(
+    items.map(({ item, valuation, latestPrice }, i) => ({
+      itemId: item.id,
+      name: item.name,
+      held: valuation.quantity,
+      priceAt: latestPrice?.fetchedAt ?? null,
+      value: converted[i].marketValue,
+      valuedAtSale: isValuedAtSale(item),
+    })),
+    now,
   );
 
   const attention = buildAttentionItems({
@@ -202,7 +285,18 @@ export default async function DashboardPage({
       costDisplay: summary.investedUnpriced,
     },
     latestPriceAt: lastPricedAt,
+    oldPrices: {
+      count: oldHoldings.length,
+      names: oldHoldings.map((h) => h.name),
+      worth: oldHoldings.reduce((sum, h) => sum + h.value, 0),
+      oldestDays: oldHoldings[0]?.ageDays ?? 0,
+    },
     priceHolds: heldPrices,
+    creatorFeed: quietFeed,
+    snkrdunkLinks: {
+      count: wrongLinks.length,
+      names: wrongLinks.map(({ item }) => item.name),
+    },
     sell: {
       count: strongSell.length,
       names: strongSell.map((c) => c.name),
@@ -247,7 +341,9 @@ export default async function DashboardPage({
   // rates for the days of some sales: say so, once, instead of showing a figure that
   // would mislead.
   const realizableNeedsRates =
-    realizable == null && realizableAll.market > 0 && saleGaps.needsRates.sales > 0;
+    realizable == null &&
+    realizableAll.market > 0 &&
+    saleGaps.needsRates.sales > 0;
 
   const fxLine = formatRateLine(fxNotes);
   const tagRollup = rollupByTag(items, converted);
@@ -265,7 +361,9 @@ export default async function DashboardPage({
     const next = activeCashflowTags.includes(tag)
       ? activeCashflowTags.filter((t) => t !== tag)
       : [...activeCashflowTags, tag];
-    return next.length === 0 ? "/" : `/?cashflowTags=${next.map(encodeURIComponent).join(",")}`;
+    return next.length === 0
+      ? "/"
+      : `/?cashflowTags=${next.map(encodeURIComponent).join(",")}`;
   }
 
   return (
@@ -311,6 +409,7 @@ export default async function DashboardPage({
                 summary={summary}
                 currency={displayCurrency}
                 series={portfolioSeries}
+                bridges={valueBridges}
                 lastPricedAt={lastPricedAt}
                 now={now}
                 realizable={realizable}
@@ -322,12 +421,19 @@ export default async function DashboardPage({
 
           {/* 3 — What do I hold, and what's moving. */}
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 items-start">
-            <div className="lg:col-span-2">
+            <div className="lg:col-span-2 min-w-0 flex flex-col gap-4">
               <TopPositions
                 items={items}
                 converted={converted}
                 currency={displayCurrency}
               />
+              {rangeInfo && (
+                <RangePanel
+                  held={rangeInfo.held}
+                  soldTopShare={rangeInfo.soldTopShare}
+                  currency={displayCurrency}
+                />
+              )}
             </div>
             <MoversPanel
               gainers={priceData.topGainers}

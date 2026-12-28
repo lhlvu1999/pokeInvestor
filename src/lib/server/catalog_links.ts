@@ -13,6 +13,7 @@ import {
   type MatchStatus,
 } from "@/lib/calc/catalog_match";
 import { utcDay } from "@/lib/calc/pg_day";
+import { isSlabName } from "@/lib/calc/slab";
 import { convertMinor, type CurrencyCode } from "@/lib/currency";
 import { getRate } from "@/lib/fx";
 import { listItemsWithValuations } from "@/lib/server/items";
@@ -88,10 +89,18 @@ export async function getLinkReview(): Promise<LinkReview> {
   };
 
   const rows: LinkRow[] = [];
-  for (const { item, valuation, latestPrice } of all) {
+  for (const { item, valuation, latestPrice, lastTxAt } of all) {
     const held = valuation.quantity;
     const linkedId = item.catalogProductId;
-    if (held <= 0 && linkedId == null && !item.catalogLinkSkipped) continue;
+    // An item with nothing held is listed when it has been traded: linking it puts its purchases
+    // and sales into the buying and selling reports and the returns by set.
+    if (
+      held <= 0 &&
+      linkedId == null &&
+      !item.catalogLinkSkipped &&
+      lastTxAt == null
+    )
+      continue;
 
     const itemUsdCents = latestPrice
       ? await toUsdCents(latestPrice.priceCents, latestPrice.currency)
@@ -124,6 +133,12 @@ export async function getLinkReview(): Promise<LinkReview> {
       continue;
     }
     const m = matchItem({ name: item.name, tags: item.tags }, catalog);
+    // A sold-out slab or card has no sealed product to link to, and is not worth a line.
+    if (
+      held <= 0 &&
+      (m.status === "not_sealed" || isSlabName(item.name, item.tags))
+    )
+      continue;
     rows.push({
       itemId: item.id,
       name: item.name,

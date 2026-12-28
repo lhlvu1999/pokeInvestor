@@ -2,10 +2,12 @@
 
 import { randomUUID } from "node:crypto";
 import { revalidatePath } from "next/cache";
+import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db/client";
 import { items, transactions } from "@/db/schema";
 import { isSupportedCurrency } from "@/lib/currency";
+import { checkRows, type RowCheck } from "@/lib/calc/import_dupes";
 import { itemMatchKey } from "@/lib/import";
 import type { ActionResult } from "./items";
 
@@ -19,6 +21,12 @@ const transactionSchema = z.object({
 const rowSchema = z.object({
   itemDisplayName: z.string().min(1).max(200),
   transactions: z.array(transactionSchema).min(1).max(2),
+  /**
+   * The import row (lot) these transactions belong to. Left out, the row gets a lot of its own, as
+   * its purchase and sale share one. Set, a sale added later joins the purchase already there; null
+   * when that purchase was typed in and so has no lot (a sale then draws on any stock, oldest first).
+   */
+  lotId: z.string().uuid().nullable().optional(),
 });
 
 const importInputSchema = z.object({
@@ -44,7 +52,10 @@ export async function importParsedRows(
 ): Promise<ActionResult<ImportResult>> {
   const parsed = importInputSchema.safeParse(input);
   if (!parsed.success) {
-    return { ok: false, error: parsed.error.issues[0]?.message ?? "Invalid input" };
+    return {
+      ok: false,
+      error: parsed.error.issues[0]?.message ?? "Invalid input",
+    };
   }
   const currency = parsed.data.currency.toUpperCase();
   if (!isSupportedCurrency(currency)) {
@@ -71,7 +82,7 @@ export async function importParsedRows(
       finalValueCents: number;
       currency: string;
       occurredAt: Date;
-      lotId: string;
+      lotId: string | null;
     }[] = [];
 
     for (const row of parsed.data.rows) {
@@ -90,7 +101,7 @@ export async function importParsedRows(
       }
       // One lot per source row — buy + (optional) sell share this id so
       // realized profit pairs them exactly, matching the spreadsheet.
-      const lotId = randomUUID();
+      const lotId = row.lotId === undefined ? randomUUID() : row.lotId;
       for (const t of row.transactions) {
         txRowsToInsert.push({
           itemId,
@@ -119,5 +130,45 @@ export async function importParsedRows(
   return {
     ok: true,
     data: { itemsCreated, itemsReused, transactionsInserted },
+  };
+}
+
+/**
+ * For each row of an import, how it sits against your history (see `calc/import_dupes`): new, a
+ * repeat, or partly there. So the preview can leave out what would be entered a second time.
+ * Read-only; only transactions in the import's currency are compared.
+ */
+export async function findImportDuplicates(
+  input: ImportInput,
+): Promise<ActionResult<RowCheck[]>> {
+  const parsed = importInputSchema.safeParse(input);
+  if (!parsed.success) {
+    return {
+      ok: false,
+      error: parsed.error.issues[0]?.message ?? "Invalid input",
+    };
+  }
+  const currency = parsed.data.currency.toUpperCase();
+  const existing = await db
+    .select({
+      itemName: items.name,
+      type: transactions.type,
+      quantity: transactions.quantity,
+      amountMinor: transactions.finalValueCents,
+      occurredAt: transactions.occurredAt,
+      lotId: transactions.lotId,
+    })
+    .from(transactions)
+    .innerJoin(items, eq(transactions.itemId, items.id))
+    .where(eq(transactions.currency, currency));
+  return {
+    ok: true,
+    data: checkRows(
+      parsed.data.rows.map((r) => ({
+        itemName: r.itemDisplayName,
+        transactions: r.transactions,
+      })),
+      existing,
+    ),
   };
 }

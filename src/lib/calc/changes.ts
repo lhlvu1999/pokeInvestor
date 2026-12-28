@@ -14,6 +14,7 @@
  */
 
 import { isSale } from "./exit_reason";
+import { switchLabel } from "./price_source";
 import {
   latestPrice,
   priceAsOf,
@@ -62,6 +63,18 @@ export type PriceMove = {
 
 export type MoveResult =
   | { kind: "moved"; move: PriceMove }
+  /**
+   * The price now comes from a different source than the one at the start of the window
+   * (eBay then, TCGplayer now), so the gap between them is a change of method, not a
+   * market move. It is reported apart and never counted as a gain or a loss.
+   */
+  | {
+      kind: "source_changed";
+      fromCents: number;
+      toCents: number;
+      fromSource: string;
+      toSource: string;
+    }
   /** Priced, but no snapshot was taken inside the window. */
   | { kind: "no_update" }
   /** Refreshed in the window, but nothing before it to compare against. */
@@ -81,6 +94,16 @@ export function priceMoveInWindow(
 
   const from = priceAsOf(upToEnd, start);
   if (!from || from.priceCents <= 0) return { kind: "no_baseline" };
+
+  if (from.source != null && to.source != null && from.source !== to.source) {
+    return {
+      kind: "source_changed",
+      fromCents: from.priceCents,
+      toCents: to.priceCents,
+      fromSource: from.source,
+      toSource: to.source,
+    };
+  }
 
   return {
     kind: "moved",
@@ -124,6 +147,17 @@ export type ValueChange = {
   /** Sum of the movers' impact, display currency. */
   impact: number;
   moved: number;
+  /**
+   * Held items whose price now comes from a different source than at the start of the
+   * window: how many, the money gap between the two methods on what you hold (display
+   * currency), and which pair of sources it was most. Not part of `impact` or `movers`.
+   */
+  switched: {
+    count: number;
+    impact: number;
+    /** "eBay → TCGplayer", the pair with the most items; null when there are none. */
+    mostly: string | null;
+  };
   /** Priced, but not refreshed inside the window. */
   notRefreshed: number;
   /** Refreshed inside the window but with nothing earlier to compare. */
@@ -147,15 +181,24 @@ export function summarizeValueChange(
   const out: ValueChange = {
     impact: 0,
     moved: 0,
+    switched: { count: 0, impact: 0, mostly: null },
     notRefreshed: 0,
     noBaseline: 0,
     unpriced: 0,
     movers: [],
   };
+  const switchPairs = new Map<string, number>();
   for (const h of held) {
     if (h.quantity <= 0) continue;
     const r = priceMoveInWindow(h.history, start, end);
-    if (r.kind === "empty") out.unpriced += 1;
+    if (r.kind === "source_changed") {
+      const gap = toDisplay(h.quantity * (r.toCents - r.fromCents), h.currency);
+      if (gap == null) continue;
+      out.switched.count += 1;
+      out.switched.impact += gap;
+      const pair = switchLabel(r.fromSource, r.toSource);
+      switchPairs.set(pair, (switchPairs.get(pair) ?? 0) + 1);
+    } else if (r.kind === "empty") out.unpriced += 1;
     else if (r.kind === "no_update") out.notRefreshed += 1;
     else if (r.kind === "no_baseline") out.noBaseline += 1;
     else {
@@ -177,6 +220,13 @@ export function summarizeValueChange(
         fromUnit: m.fromCents,
         toUnit: m.toCents,
       });
+    }
+  }
+  let top = 0;
+  for (const [pair, n] of switchPairs) {
+    if (n > top) {
+      top = n;
+      out.switched.mostly = pair;
     }
   }
   return out;

@@ -18,6 +18,12 @@ Rules, chosen to be quiet rather than chatty:
   as the target. Anything else is skipped and counted, never guessed at —
   the pipeline has no FX rates, and converting with a stale rate could
   fire a false alert.
+- **Sealed products you only watch.** An entry that follows a catalogue product
+  (``catalog_product_id``) uses TCGplayer's market price for it, kept daily by the
+  catalogue sync (US dollars, and so is the target). It needs no item and no
+  refresh by the web app. Like a watched card's ask, it is used only while
+  recent (``CATALOG_MAX_AGE_DAYS``): if the catalogue has not updated, the entry
+  is left alone rather than judged by an old price.
 - **Cards you only watch.** An entry tracked on SNKRDUNK (``snkrdunk_id``)
   has no item, so it carries its own lowest ask, kept by the web app, and its
   target is in the ask's currency (US dollars). That ask is used instead of
@@ -41,12 +47,12 @@ import logging
 from dataclasses import dataclass
 from typing import Any
 
-import httpx
 from psycopg import Connection
 
 from poke_pipeline import webhook_batches as wb
 from poke_pipeline.config import load_settings
 from poke_pipeline.db import connection
+from poke_pipeline.webhook import post_text
 
 log = logging.getLogger(__name__)
 
@@ -58,6 +64,8 @@ _SYMBOLS = {"VND": "₫", "USD": "$", "EUR": "€", "JPY": "¥", "GBP": "£", "K
 # A watched card's own ask older than this is not used. Mirrors ASK_MAX_AGE_DAYS in
 # the web app's calc/watch_ask.ts.
 ASK_MAX_AGE_DAYS = 3
+# The same for a followed catalogue product's daily price (its `day`, a date).
+CATALOG_MAX_AGE_DAYS = 3
 
 
 @dataclass(frozen=True)
@@ -143,7 +151,8 @@ def build_message(alerts: tuple[Candidate, ...]) -> str:
 def fetch_candidates(conn: Connection[Any]) -> list[Candidate]:
     """Active, targeted entries joined to a current price.
 
-    Two kinds: entries linked to an item (its newest market price), and entries
+    Three kinds: entries linked to an item (its newest market price), entries
+    following a catalogue product (TCGplayer's daily market price) and entries
     tracked on SNKRDUNK (their own recent ask; see the module docstring).
     """
     with conn.cursor() as cur:
@@ -168,7 +177,33 @@ def fetch_candidates(conn: Connection[Any]) -> list[Candidate]:
             ) p ON true
             WHERE w.hit_at IS NULL
               AND w.snkrdunk_id IS NULL
+              AND w.catalog_product_id IS NULL
               AND w.item_id IS NOT NULL
+              AND w.target_buy_price_cents IS NOT NULL
+
+            UNION ALL
+
+            SELECT
+              w.id::text AS id,
+              w.name,
+              w.target_buy_price_cents AS target,
+              w.currency,
+              p.market_cents AS price,
+              'USD' AS price_currency,
+              (w.target_alerted_at IS NOT NULL) AS alerted,
+              'TCGplayer market' AS via
+            FROM watchlist_items w
+            JOIN LATERAL (
+              SELECT market_cents
+              FROM catalog_prices c
+              WHERE c.product_id = w.catalog_product_id AND c.market_cents > 0
+                AND c.day >= date_trunc('day', now()) - make_interval(days => %s)
+              ORDER BY c.day DESC
+              LIMIT 1
+            ) p ON true
+            WHERE w.hit_at IS NULL
+              AND w.snkrdunk_id IS NULL
+              AND w.catalog_product_id IS NOT NULL
               AND w.target_buy_price_cents IS NOT NULL
 
             UNION ALL
@@ -191,7 +226,7 @@ def fetch_candidates(conn: Connection[Any]) -> list[Candidate]:
               AND w.ask_at >= now() - make_interval(days => %s)
             ORDER BY name
             """,
-            (ASK_MAX_AGE_DAYS,),
+            (CATALOG_MAX_AGE_DAYS, ASK_MAX_AGE_DAYS),
         )
         rows = cur.fetchall()
     return [
@@ -224,14 +259,7 @@ def _set_alerted(conn: Connection[Any], ids: list[str], alerted: bool) -> None:
 
 
 def _post(webhook_url: str, text: str) -> bool:
-    try:
-        with httpx.Client(timeout=10.0) as client:
-            r = client.post(webhook_url, json={"text": text, "content": text})
-            r.raise_for_status()
-        return True
-    except Exception as e:
-        log.warning("watchlist-alerts: webhook POST failed: %s", e)
-        return False
+    return post_text(webhook_url, text, who="watchlist-alerts")
 
 
 def run(*, dry_run: bool = False, webhook_url: str | None = None) -> Result:

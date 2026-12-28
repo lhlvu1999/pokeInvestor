@@ -1,11 +1,13 @@
 export const dynamic = "force-dynamic";
 
 import { Card, EmptyState } from "@/components/ui";
+import Link from "next/link";
 import { listInsights } from "@/lib/server/insights";
 import { getCreatorScores } from "@/lib/server/creator_scores";
 import { getDashboardData } from "@/lib/server/portfolio";
 import { safe } from "@/lib/server/safe";
 import { getSellCandidates } from "@/lib/server/sell_scorecard";
+import { getQuietFeed } from "@/lib/server/youtube_stats";
 import { getDisplayCurrency } from "@/lib/server/settings";
 import { getTopSignals, listChannelOptions } from "@/lib/server/signals";
 import { getSignalTrackRecord } from "@/lib/server/signal_track";
@@ -98,6 +100,7 @@ export default async function InsightsPage({
         null,
       ),
     ]);
+  const quietFeed = await safe("creator feed", () => getQuietFeed(), null);
   const sellCandidates = await getSellCandidates({
     items: dashData.items,
     converted: dashData.converted,
@@ -115,6 +118,18 @@ export default async function InsightsPage({
           per-video extractions.
         </p>
       </div>
+
+      {quietFeed && (
+        <div className="rounded-md border border-amber-300 dark:border-amber-800 bg-amber-50/60 dark:bg-amber-950/20 px-3 py-2 text-xs text-amber-900 dark:text-amber-200">
+          <div className="font-medium">{quietFeed.title}</div>
+          <div className="mt-0.5">
+            {quietFeed.detail}{" "}
+            <Link href="/sources" className="underline hover:no-underline">
+              Open sources
+            </Link>
+          </div>
+        </div>
+      )}
 
       <Card className="p-4 sm:p-5 sticky top-[6.5rem] z-[5]">
         <InsightFilters

@@ -13,6 +13,7 @@ from typing import Any
 from unittest.mock import MagicMock, patch
 
 from poke_pipeline import sell_alerts as sa
+from poke_pipeline import webhook
 from poke_pipeline.sell_alerts import Candidate, build_message, decide
 
 
@@ -224,13 +225,13 @@ def test_post_returns_false_on_http_error() -> None:
     client = MagicMock()
     client.__enter__.return_value = client
     client.post.return_value.raise_for_status.side_effect = RuntimeError("boom")
-    with patch.object(sa.httpx, "Client", return_value=client):
+    with patch.object(webhook.httpx, "Client", return_value=client):
         assert sa._post("http://hook", "hi") is False
 
 
 def test_post_sends_slack_and_discord_keys() -> None:
     client = MagicMock()
     client.__enter__.return_value = client
-    with patch.object(sa.httpx, "Client", return_value=client):
+    with patch.object(webhook.httpx, "Client", return_value=client):
         assert sa._post("http://hook", "hello") is True
     assert client.post.call_args.kwargs["json"] == {"text": "hello", "content": "hello"}

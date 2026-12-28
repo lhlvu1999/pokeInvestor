@@ -175,3 +175,59 @@ describe("summarizeItem", () => {
     ).toEqual([]);
   });
 });
+
+describe("summarizeItem: range and purchases against the market", () => {
+  it("says where the catalogue price stands in its range, with a word at either end", () => {
+    expect(text({ rangePosition: 0.5 })).toContain(
+      "The catalogue price is 50% of the way up its last 90 days (0% is the lowest price, 100% the highest).",
+    );
+    expect(text({ rangePosition: 0.94 })).toContain(
+      "94% of the way up its last 90 days (0% is the lowest price, 100% the highest), so near the top of its range.",
+    );
+    expect(text({ rangePosition: 0.04 })).toContain(
+      "so near the bottom of its range.",
+    );
+  });
+
+  it("puts the range sentence with the value sentences", () => {
+    const lines = summarizeItem({ ...base, rangePosition: 0.5 });
+    const range = lines.find((l) => l.text.includes("last 90 days"))!;
+    expect(range.group).toBe(1);
+  });
+
+  it("leaves the range out when nothing is held, or it cannot be placed", () => {
+    expect(text({ held: 0, rangePosition: 0.9 })).not.toContain("90 days");
+    expect(text({ rangePosition: null })).not.toContain("90 days");
+    expect(text({ rangePosition: NaN })).not.toContain("90 days");
+    expect(text({})).not.toContain("90 days");
+  });
+
+  it("says what the purchases came to against the price on the day", () => {
+    expect(
+      text({
+        paidVsMarket: { source: "tcgplayer", purchases: 4, ratio: 0.84 },
+      }),
+    ).toContain(
+      "Set against TCGplayer's price on the day, your 4 purchases of it came to 84% of it (16% under the price) in all.",
+    );
+    expect(
+      text({ paidVsMarket: { source: "ebay", purchases: 1, ratio: 1.1 } }),
+    ).toContain("your purchase of it came to 110% of it (10% over the price).");
+  });
+
+  it("puts the purchase sentence with the position sentences, and leaves it out when unknown", () => {
+    const lines = summarizeItem({
+      ...base,
+      paidVsMarket: { source: "tcgplayer", purchases: 2, ratio: 0.9 },
+    });
+    expect(lines.find((l) => l.text.startsWith("Set against"))!.group).toBe(0);
+    expect(text({ paidVsMarket: null })).not.toContain("Set against");
+    expect(
+      text({ paidVsMarket: { source: "tcgplayer", purchases: 2, ratio: NaN } }),
+    ).not.toContain("Set against");
+  });
+
+  it("does not change the lines it had before when neither is given", () => {
+    expect(summarizeItem(base).map((l) => l.group)).toEqual([0, 0, 0, 1, 2, 2]);
+  });
+});

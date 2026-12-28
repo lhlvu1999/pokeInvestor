@@ -13,6 +13,12 @@ import {
   type MatchConfidence,
 } from "@/lib/calc/snkrdunk";
 import { refreshPriceFromSnkrdunk, setSnkrdunkLink } from "@/lib/server/prices";
+import { readSnkrdunkTitles } from "@/lib/server/snkrdunk_title_actions";
+import {
+  auditLink,
+  summarizeAudits,
+  type LinkAudit,
+} from "@/lib/calc/snkrdunk_audit";
 import type { SnkrdunkLinkRow } from "@/lib/server/snkrdunk_links";
 import {
   suggestSnkrdunkCards,
@@ -61,14 +67,39 @@ const CONFIDENCE: Record<MatchConfidence, { label: string; style: string }> = {
 const smallButton =
   "inline-flex items-center justify-center rounded-md px-3 h-9 text-sm font-medium border border-zinc-300 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-50";
 
+const AUDIT_STYLE: Record<
+  LinkAudit["status"],
+  { label: string; style: string } | null
+> = {
+  ok: {
+    label: "Looks like the right card",
+    style: "text-emerald-700 dark:text-emerald-400",
+  },
+  check: {
+    label: "Worth a look",
+    style: "text-amber-700 dark:text-amber-400",
+  },
+  mismatch: {
+    label: "Looks like the wrong card",
+    style: "text-rose-600 dark:text-rose-400",
+  },
+  no_title: null,
+};
+
 function Row({
   row,
+  title,
   suggest,
   onFind,
+  onTitle,
 }: {
   row: SnkrdunkLinkRow;
+  /** The linked card's title as last read; null when not read yet. */
+  title: string | null;
   suggest: Suggest | undefined;
   onFind: () => void;
+  /** Tell the list the title this row's link now has (null once the link is cleared). */
+  onTitle: (title: string | null) => void;
 }) {
   const [pending, startTransition] = useTransition();
   const [link, setLink] = useState(
@@ -94,8 +125,10 @@ function Row({
         return;
       }
       setLinkedId(id);
+      if (id !== row.linkedId) onTitle(null); // a different card: the old title is stale
       if (!id) return; // an emptied box clears the link
       const priced = await refreshPriceFromSnkrdunk(row.itemId);
+      if (priced.ok && priced.data.title) onTitle(priced.data.title);
       if (priced.ok && priced.data.held) {
         setResult({
           kind: "held",
@@ -251,6 +284,46 @@ function Row({
         </div>
       )}
 
+      {linkedId && (() => {
+        const audit = auditLink({
+          name: row.name,
+          cardNumber: row.cardNumber,
+          title,
+        });
+        const look = AUDIT_STYLE[audit.status];
+        return (
+          <div className="text-[11px] leading-relaxed">
+            <div className="text-zinc-500">
+              SNKRDUNK card:{" "}
+              {title ? (
+                <>
+                  <span className="text-zinc-700 dark:text-zinc-300">{title}</span>{" "}
+                  <a
+                    href={`https://snkrdunk.com/en/trading-cards/${linkedId}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="hover:underline"
+                  >
+                    open ↗
+                  </a>
+                </>
+              ) : (
+                "not read yet"
+              )}
+            </div>
+            {look && (
+              <div className={look.style}>
+                {look.label}
+                {audit.findings.map((f, i) => (
+                  <span key={i} className="block text-zinc-600 dark:text-zinc-400">
+                    {f.message}
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+        );
+      })()}
       {row.guessedGrade == null && linkedId == null && (
         <div className="text-[11px] text-amber-700 dark:text-amber-400">
           The name doesn&apos;t say the grade: check it before saving.
@@ -304,6 +377,14 @@ export function SnkrdunkLinkList({ rows }: { rows: SnkrdunkLinkRow[] }) {
     null,
   );
   const stopRef = useRef(false);
+  // Titles read or learned in this visit, over the ones the page loaded with.
+  const [titles, setTitles] = useState<Record<string, string | null>>({});
+  const [reading, setReading] = useState<{ done: number; total: number } | null>(
+    null,
+  );
+  const [readNote, setReadNote] = useState<string | null>(null);
+  const titleOf = (r: SnkrdunkLinkRow) =>
+    r.itemId in titles ? titles[r.itemId] : r.title;
 
   const { todo, done } = useMemo(() => {
     const visible = initial.filter((r) => !heldOnly || r.held > 0);
@@ -343,6 +424,45 @@ export function SnkrdunkLinkList({ rows }: { rows: SnkrdunkLinkRow[] }) {
       if (!res.ok && /refused the request/.test(res.error)) break;
     }
     setBulk(null);
+  }
+
+  // Every linked slab in view, whatever its link was when the page loaded.
+  const linkedRows = done;
+  const audits = linkedRows.map((r) =>
+    auditLink({ name: r.name, cardNumber: r.cardNumber, title: titleOf(r) }),
+  );
+  const audit = summarizeAudits(audits);
+  const unread = linkedRows.filter((r) => !titleOf(r));
+
+  // A few at a time, so progress is live and it can be stopped. Titles only: no price is read.
+  async function readTitles() {
+    const queue = unread.map((r) => r.itemId);
+    stopRef.current = false;
+    setReadNote(null);
+    setReading({ done: 0, total: queue.length });
+    let failed = 0;
+    for (let i = 0; i < queue.length && !stopRef.current; i += 5) {
+      const res = await readSnkrdunkTitles(queue.slice(i, i + 5));
+      if (!res.ok) {
+        setReadNote(res.error);
+        break;
+      }
+      setTitles((t) => {
+        const next = { ...t };
+        for (const o of res.data.outcomes) {
+          if (o.status === "read" && o.title) next[o.itemId] = o.title;
+        }
+        return next;
+      });
+      failed += res.data.outcomes.filter((o) => o.status !== "read").length;
+      setReading({ done: Math.min(i + 5, queue.length), total: queue.length });
+      if (res.data.stop) {
+        setReadNote("SNKRDUNK refused the request; try again later.");
+        break;
+      }
+    }
+    setReading(null);
+    if (failed > 0) setReadNote((n) => n ?? `${failed} could not be read.`);
   }
 
   if (initial.length === 0) {
@@ -399,6 +519,45 @@ export function SnkrdunkLinkList({ rows }: { rows: SnkrdunkLinkRow[] }) {
         number, especially for anything not marked a strong match.
       </p>
 
+      {linkedRows.length > 0 && (
+        <div className="flex items-center gap-3 flex-wrap rounded-md border border-zinc-200 dark:border-zinc-800 px-3 py-2 text-sm">
+          <span>
+            Link check:{" "}
+            <strong
+              className={
+                audit.mismatch > 0 ? "text-rose-600 dark:text-rose-400" : ""
+              }
+            >
+              {audit.mismatch} look wrong
+            </strong>
+            , {audit.check} worth a look, {audit.ok} look right
+            {audit.noTitle > 0 ? `, ${audit.noTitle} not read yet` : ""}.
+          </span>
+          {reading ? (
+            <button
+              type="button"
+              className={smallButton}
+              onClick={() => {
+                stopRef.current = true;
+              }}
+            >
+              Stop ({reading.done}/{reading.total})
+            </button>
+          ) : (
+            unread.length > 0 && (
+              <button
+                type="button"
+                className={smallButton}
+                onClick={() => void readTitles()}
+              >
+                Read {unread.length} card title{unread.length === 1 ? "" : "s"}
+              </button>
+            )
+          )}
+          {readNote && <span className="text-xs text-zinc-500">{readNote}</span>}
+        </div>
+      )}
+
       <section className="flex flex-col gap-2">
         <h2 className="text-sm font-medium">
           Not linked{" "}
@@ -414,8 +573,10 @@ export function SnkrdunkLinkList({ rows }: { rows: SnkrdunkLinkRow[] }) {
               <Row
                 key={r.itemId}
                 row={r}
+                title={titleOf(r)}
                 suggest={suggest[r.itemId]}
                 onFind={() => void findOne(r.itemId)}
+                onTitle={(t) => setTitles((x) => ({ ...x, [r.itemId]: t }))}
               />
             ))}
           </Card>
@@ -433,8 +594,10 @@ export function SnkrdunkLinkList({ rows }: { rows: SnkrdunkLinkRow[] }) {
               <Row
                 key={r.itemId}
                 row={r}
+                title={titleOf(r)}
                 suggest={undefined}
                 onFind={() => undefined}
+                onTitle={(t) => setTitles((x) => ({ ...x, [r.itemId]: t }))}
               />
             ))}
           </Card>

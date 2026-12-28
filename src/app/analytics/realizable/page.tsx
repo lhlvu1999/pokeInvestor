@@ -21,7 +21,8 @@ import {
 import { getDashboardData } from "@/lib/server/portfolio";
 import { getDisplayCurrency } from "@/lib/server/settings";
 import { getSaleGaps } from "@/lib/server/sale_gaps";
-import { LoadRatesButton } from "./LoadRatesButton";
+import { LoadRatesButton } from "@/components/LoadRatesButton";
+import { loadRatesForSaleGaps } from "@/lib/server/sale_gap_actions";
 
 const day = (d: Date) =>
   d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
@@ -175,7 +176,11 @@ export default async function RealizablePage() {
               else about you is sent. They are kept, so it happens once.
             </p>
           </div>
-          <LoadRatesButton days={gapData.needsRates.days.length} />
+          <LoadRatesButton
+            days={gapData.needsRates.days.length}
+            load={loadRatesForSaleGaps}
+            noun="sale"
+          />
         </Card>
       )}
 
@@ -241,7 +246,11 @@ export default async function RealizablePage() {
         <Link href="/analytics/vs-market" className="underline hover:no-underline">
           Vs market
         </Link>{" "}
-        for how your results compare with the catalogue index.
+        for how your results compare with the catalogue index, and{" "}
+        <Link href="/analytics/buying" className="underline hover:no-underline">
+          Buying
+        </Link>{" "}
+        for the same comparison on your purchases.
       </p>
     </div>
   );

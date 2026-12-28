@@ -19,7 +19,14 @@ import { MergeItemButton } from "./MergeItemButton";
 import { RefreshPriceButton } from "./RefreshPriceButton";
 import { EbayPricePanel } from "./EbayPricePanel";
 import { SnkrdunkPanel } from "./SnkrdunkPanel";
+import { SlabChecks } from "./SlabChecks";
+import { gapRow } from "@/lib/calc/jp_us_gap";
+import { listGapInputs } from "@/lib/server/price_compare";
 import { getLastSnkrdunkAsk } from "@/lib/server/snkrdunk_links";
+import { psaCertUrl } from "@/lib/calc/psa";
+import { psaConfigured } from "@/lib/psa";
+import { PsaPopulation } from "./PsaPopulation";
+import { populationAge } from "@/lib/calc/psa_pop";
 import { listPendingHoldsForItem } from "@/lib/server/price_holds";
 import { HeldPriceList } from "@/components/HeldPriceList";
 import { PriceHistoryChart } from "@/components/PriceHistoryChart";
@@ -50,13 +57,24 @@ import { SellTargetCard } from "./SellTargetCard";
 import { PriceFloorCard } from "./PriceFloorCard";
 import { SetHoldingsCard } from "@/components/SetHoldingsCard";
 import { getItemSetLink, getSetHoldings } from "@/lib/server/set_holdings";
-import { getDisplayCurrency } from "@/lib/server/settings";
+import { getCostMethod, getDisplayCurrency } from "@/lib/server/settings";
 import { floorStanding } from "@/lib/calc/price_floor";
 import { BASES, parseBasis, type Basis } from "@/lib/calc/position_return";
 import { getItemReturns } from "@/lib/server/position_returns";
 import { getRate } from "@/lib/fx";
 import { summarizeItem, type SummaryLine } from "@/lib/calc/item_summary";
 import { priceMoveInWindow, windowBounds } from "@/lib/calc/changes";
+import { lastSourceSwitch, sourceLabel } from "@/lib/calc/price_source";
+import { activeProblem } from "@/lib/calc/price_problem";
+import { suggestSellTargets } from "@/lib/calc/sell_suggest";
+import { heldUnits } from "@/lib/calc/holdings";
+import { itemPaidVsMarket } from "@/lib/calc/buy_gaps";
+import { heldPositions } from "@/lib/calc/range_now";
+import { getBuyGaps } from "@/lib/server/buy_gaps";
+import { getRangesNow } from "@/lib/server/range_now";
+import { lotsView } from "@/lib/calc/held_lots";
+import { HeldLotsCard } from "./HeldLotsCard";
+import { groupTrades } from "@/lib/calc/price_chart_marks";
 
 export default async function ItemDetailPage({
   params,
@@ -73,8 +91,32 @@ export default async function ItemDetailPage({
   const lastSnkrdunkAsk = item.snkrdunkId
     ? await getLastSnkrdunkAsk(item.id)
     : null;
+  // The Japan and US prices side by side, for a slab linked to SNKRDUNK. Not essential:
+  // if it fails the page still shows.
+  const slabGap = item.snkrdunkId
+    ? await listGapInputs({ itemId: item.id })
+        .then((rows) => (rows[0] ? gapRow(rows[0], new Date()) : null))
+        .catch(() => null)
+    : null;
   const itemCurrency =
     valuation.currency || latestPrice?.currency || DEFAULT_TRANSACTION_CURRENCY;
+
+  // The units held, purchase by purchase. Not essential: if the history will not replay, the
+  // rest of the page already has its totals and simply goes without this card.
+  const costMethod = await getCostMethod();
+  let lots: ReturnType<typeof lotsView> = null;
+  try {
+    lots = lotsView(
+      heldUnits(txs, costMethod),
+      latestPrice && latestPrice.currency === itemCurrency
+        ? latestPrice.priceCents
+        : null,
+      new Date(),
+      costMethod,
+    );
+  } catch {
+    lots = null;
+  }
 
   // List of other item names so the rename form can warn before a merge.
   const otherItems = await db
@@ -86,13 +128,32 @@ export default async function ItemDetailPage({
   // Parallel-fetch the YouTube-insight signals for this item. The pipeline
   // may not have run yet (or this item may have no mentions linked) — both
   // queries handle that gracefully.
-  const [itemMentions, insightSummary, priceHistory, heldPrices] = await Promise.all([
-    listMentionsForItem(id, { limit: 20 }),
-    getItemInsightSummary(id),
-    getItemPriceHistory(id),
-    // Not essential: if it fails the page still shows.
-    listPendingHoldsForItem(id).catch(() => []),
-  ]);
+  const [itemMentions, insightSummary, priceHistory, heldPrices] =
+    await Promise.all([
+      listMentionsForItem(id, { limit: 20 }),
+      getItemInsightSummary(id),
+      getItemPriceHistory(id),
+      // Not essential: if it fails the page still shows.
+      listPendingHoldsForItem(id).catch(() => []),
+    ]);
+
+  // Where you bought and sold, and what the units you hold cost, to draw on the price chart.
+  // Only when the prices are in the currency of the trades: otherwise they share no axis.
+  const sameChartCurrency =
+    (priceHistory.currency ?? itemCurrency) === itemCurrency;
+  const chartMarks = sameChartCurrency
+    ? groupTrades(
+        txs.map((t) => ({
+          type: t.type,
+          quantity: t.quantity,
+          totalCents: t.finalValueCents,
+          occurredAt: t.occurredAt,
+          exitReason: t.exitReason,
+        })),
+      )
+    : [];
+  const chartAvgCost =
+    sameChartCurrency && valuation.quantity > 0 ? valuation.avgCostCents : null;
 
   // Linked catalogue product (TCGplayer price), if the item has been linked.
   const catalogInfo =
@@ -103,18 +164,23 @@ export default async function ItemDetailPage({
   const returns = await getItemReturns(id, new Date()).catch(() => null);
   const setLink = await getItemSetLink(item).catch(() => null);
   const setHoldings = setLink
-    ? await getSetHoldings(setLink.groupId, await getDisplayCurrency()).catch(() => null)
+    ? await getSetHoldings(setLink.groupId, await getDisplayCurrency()).catch(
+        () => null,
+      )
     : null;
   const basisHrefs = Object.fromEntries(
-    BASES.map((b) => [b, b === "purchase" ? `/items/${id}` : `/items/${id}?basis=${b}`]),
+    BASES.map((b) => [
+      b,
+      b === "purchase" ? `/items/${id}` : `/items/${id}?basis=${b}`,
+    ]),
   ) as Record<Basis, string>;
 
   // Where that product is in its life, set against earlier sets.
   const lifecycle =
     item.catalogProductId != null
-      ? ((
-          await getLifecycles([item.catalogProductId]).catch(() => null)
-        )?.get(Number(item.catalogProductId)) ?? null)
+      ? ((await getLifecycles([item.catalogProductId]).catch(() => null))?.get(
+          Number(item.catalogProductId),
+        ) ?? null)
       : null;
   let usdToItem: number | null = null;
   if (catalogInfo?.latest) {
@@ -143,6 +209,61 @@ export default async function ItemDetailPage({
   );
   const { start, end } = windowBounds("week", now);
   const weekMove = priceMoveInWindow(priceHistory.points, start, end);
+  // A change of price source in the last four months: the chart shows a step that no
+  // market produced, so say so beside it.
+  // Why the last refresh did not price this item, while no price has arrived since.
+  const priceProblem = activeProblem(
+    item.priceProblem,
+    item.priceProblemAt,
+    latestPrice?.fetchedAt,
+  );
+  // Anchors for a sell target: what it cost you, the recent high, a step above now. Only
+  // offered when the price is in the item's own currency, so they compare directly.
+  const sellSuggestions =
+    latestPrice && latestPrice.currency === itemCurrency
+      ? suggestSellTargets({
+          avgCostCents: valuation.quantity > 0 ? valuation.avgCostCents : null,
+          marketCents: latestPrice.priceCents,
+          history: priceHistory.points,
+        })
+      : [];
+  const switched = lastSourceSwitch(priceHistory.points);
+  const recentSwitch =
+    switched && now.getTime() - switched.at.getTime() <= 120 * 86_400_000
+      ? switched
+      : null;
+  // Two facts for the plain-English summary, both optional: what your purchases came to against
+  // the market price on the day, and where the catalogue price stands in its last 90 days. A
+  // failure of either just leaves its sentence out.
+  const [paidVsMarket, rangePosition] = await Promise.all([
+    getBuyGaps({ itemId: item.id })
+      .then((d) => itemPaidVsMarket(d.samples))
+      .catch(() => null),
+    item.catalogProductId != null && valuation.quantity > 0
+      ? getRangesNow([item.catalogProductId])
+          .then(
+            (ranges) =>
+              heldPositions(
+                [
+                  {
+                    itemId: item.id,
+                    name: item.name,
+                    imageUrl: item.imageUrl,
+                    productId: item.catalogProductId,
+                    quantity: valuation.quantity,
+                    // The catalogue's range does not depend on the app having its own price.
+                    hasPrice: true,
+                    marketValue: 0,
+                    unrealized: 0,
+                  },
+                ],
+                ranges,
+                now,
+              ).rows[0]?.position ?? null,
+          )
+          .catch(() => null)
+      : Promise.resolve(null),
+  ]);
   const summaryLines = summarizeItem({
     held: valuation.quantity,
     pending: valuation.pendingQuantity,
@@ -157,6 +278,8 @@ export default async function ItemDetailPage({
         86_400_000
       : null,
     weekChangePct: weekMove.kind === "moved" ? weekMove.move.changePct : null,
+    rangePosition,
+    paidVsMarket,
     realized: valuation.realizedProfitCents,
     unrealized: valuation.unrealizedProfitCents,
     mentions:
@@ -176,11 +299,7 @@ export default async function ItemDetailPage({
       <div className="flex items-start justify-between gap-4 flex-wrap">
         <div className="flex items-start gap-4 min-w-0">
           <div className="flex flex-col items-start gap-1 mt-1">
-            <ItemThumb
-              imageUrl={item.imageUrl}
-              name={item.name}
-              size={96}
-            />
+            <ItemThumb imageUrl={item.imageUrl} name={item.name} size={96} />
             <ImageEditor id={item.id} hasImage={!!item.imageUrl} />
           </div>
           <div>
@@ -203,6 +322,31 @@ export default async function ItemDetailPage({
                 {[item.setCode, item.cardNumber].filter(Boolean).join(" • ")}
               </div>
             )}
+            {item.psaCert && (
+              <div className="text-sm text-zinc-500">
+                PSA cert{" "}
+                <a
+                  href={psaCertUrl(item.psaCert)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-blue-600 dark:text-blue-400 hover:underline"
+                >
+                  {item.psaCert} ↗
+                </a>
+              </div>
+            )}
+            {item.psaCert && (
+              <PsaPopulation
+                itemId={item.id}
+                population={
+                  item.psaPopTotal != null
+                    ? { total: item.psaPopTotal, higher: item.psaPopHigher }
+                    : null
+                }
+                age={populationAge(item.psaPopAt, new Date())}
+                canRead={psaConfigured()}
+              />
+            )}
             <div className="mt-2">
               <TagEditor
                 itemId={item.id}
@@ -212,7 +356,8 @@ export default async function ItemDetailPage({
             </div>
             <details className="mt-2 group">
               <summary className="cursor-pointer select-none text-xs text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-300">
-                Aliases{item.aliases.length > 0 ? ` (${item.aliases.length})` : ""}
+                Aliases
+                {item.aliases.length > 0 ? ` (${item.aliases.length})` : ""}
               </summary>
               <div className="mt-2">
                 <AliasEditor itemId={item.id} initialAliases={item.aliases} />
@@ -282,19 +427,28 @@ export default async function ItemDetailPage({
 
       {/* The set it belongs to, what you hold in it, and the way to its analytics. */}
       {setLink && setHoldings && (
-        <SetHoldingsCard set={setLink} holdings={setHoldings} currentItemId={item.id} compact />
+        <SetHoldingsCard
+          set={setLink}
+          holdings={setHoldings}
+          currentItemId={item.id}
+          compact
+        />
       )}
 
       {heldPrices.length > 0 && (
         <Card className="p-4 flex flex-col gap-3">
           <div>
             <div className="text-sm font-medium">
-              {heldPrices.length === 1 ? "A price" : `${heldPrices.length} prices`} held for review
+              {heldPrices.length === 1
+                ? "A price"
+                : `${heldPrices.length} prices`}{" "}
+              held for review
             </div>
             <p className="text-xs text-zinc-500 mt-0.5 max-w-prose leading-relaxed">
-              This price changed a lot from the last one from the same source, so it is not
-              used yet: the market price above is still the old one. It is saved by itself if
-              the next refresh agrees, or you can decide now.
+              This price changed a lot from the last one from the same source,
+              so it is not used yet: the market price above is still the old
+              one. It is saved by itself if the next refresh agrees, or you can
+              decide now.
             </p>
           </div>
           <HeldPriceList rows={heldPrices} showItem={false} />
@@ -322,31 +476,60 @@ export default async function ItemDetailPage({
               />
             </Stat>
             <Stat label="Avg cost" hint="Per remaining unit">
-              <Money amount={valuation.avgCostCents} currency={valuation.currency} />
+              <Money
+                amount={valuation.avgCostCents}
+                currency={valuation.currency}
+              />
             </Stat>
             <Stat label="Unrealized" hint="Held units at market">
-              <Money amount={valuation.unrealizedProfitCents} currency={valuation.currency} signed />
+              <Money
+                amount={valuation.unrealizedProfitCents}
+                currency={valuation.currency}
+                signed
+              />
             </Stat>
             <Stat label="Realized" hint="From units sold">
-              <Money amount={valuation.realizedProfitCents} currency={valuation.currency} signed />
+              <Money
+                amount={valuation.realizedProfitCents}
+                currency={valuation.currency}
+                signed
+              />
             </Stat>
             <Stat label="Inventory cost" hint="Held × avg cost">
-              <Money amount={valuation.inventoryCostCents} currency={valuation.currency} />
+              <Money
+                amount={valuation.inventoryCostCents}
+                currency={valuation.currency}
+              />
             </Stat>
             <Stat label="Total spent" hint="Lifetime cost of all buys">
-              <Money amount={valuation.totalBoughtCents} currency={valuation.currency} />
+              <Money
+                amount={valuation.totalBoughtCents}
+                currency={valuation.currency}
+              />
             </Stat>
             <Stat label="Total received" hint="Lifetime revenue from sells">
-              <Money amount={valuation.totalSoldCents} currency={valuation.currency} />
+              <Money
+                amount={valuation.totalSoldCents}
+                currency={valuation.currency}
+              />
             </Stat>
             {valuation.pendingQuantity > 0 && (
-              <Stat label="On the way" hint={`${valuation.pendingQuantity} unit(s) committed`}>
-                <Money amount={valuation.pendingCostCents} currency={valuation.currency} />
+              <Stat
+                label="On the way"
+                hint={`${valuation.pendingQuantity} unit(s) committed`}
+              >
+                <Money
+                  amount={valuation.pendingCostCents}
+                  currency={valuation.currency}
+                />
               </Stat>
             )}
             {valuation.totalShippingCents > 0 && (
               <Stat label="Total shipping" hint="Lifetime shipping recorded">
-                <Money amount={valuation.totalShippingCents} currency={valuation.currency} />
+                <Money
+                  amount={valuation.totalShippingCents}
+                  currency={valuation.currency}
+                />
               </Stat>
             )}
           </div>
@@ -357,93 +540,105 @@ export default async function ItemDetailPage({
       </Card>
 
       {/* Price and the two alerts you can set on it, side by side. */}
-      <div className={`grid grid-cols-1 gap-4 [&>*]:h-full ${catalogInfo ? "lg:grid-cols-3" : "lg:grid-cols-2"}`}>
-      {catalogInfo && (
-        <CatalogCard
-          info={catalogInfo}
-          itemCurrency={itemCurrency}
-          usdToItem={usdToItem}
-          // Only worth comparing when the item's own price is not TCGplayer's.
-          ebayPriceMinor={
-            latestPrice && latestPrice.source !== "tcgplayer" ? latestPrice.priceCents : null
+      <div
+        className={`grid grid-cols-1 gap-4 [&>*]:h-full ${catalogInfo ? "lg:grid-cols-3" : "lg:grid-cols-2"}`}
+      >
+        {catalogInfo && (
+          <CatalogCard
+            info={catalogInfo}
+            itemCurrency={itemCurrency}
+            usdToItem={usdToItem}
+            // Only worth comparing when the item's own price is not TCGplayer's.
+            ebayPriceMinor={
+              latestPrice && latestPrice.source !== "tcgplayer"
+                ? latestPrice.priceCents
+                : null
+            }
+            priceLabel={latestPrice ? priceSourceLabel(latestPrice.source) : ""}
+          />
+        )}
+
+        <SellTargetCard
+          itemId={item.id}
+          currency={itemCurrency}
+          suggestions={sellSuggestions}
+          targetCents={item.sellTargetCents}
+          standing={sellTargetStanding({
+            targetCents: item.sellTargetCents,
+            targetCurrency: item.sellTargetCurrency,
+            priceCents: latestPrice?.priceCents ?? null,
+            priceCurrency: latestPrice?.currency ?? null,
+          })}
+          alertedLabel={
+            item.sellTargetAlertedAt
+              ? item.sellTargetAlertedAt.toLocaleDateString("en-US", {
+                  month: "short",
+                  day: "numeric",
+                  year: "numeric",
+                  timeZone: "UTC",
+                })
+              : null
           }
-          priceLabel={latestPrice ? priceSourceLabel(latestPrice.source) : ""}
+          held={valuation.quantity}
         />
-      )}
 
-      <SellTargetCard
-        itemId={item.id}
-        currency={itemCurrency}
-        targetCents={item.sellTargetCents}
-        standing={sellTargetStanding({
-          targetCents: item.sellTargetCents,
-          targetCurrency: item.sellTargetCurrency,
-          priceCents: latestPrice?.priceCents ?? null,
-          priceCurrency: latestPrice?.currency ?? null,
-        })}
-        alertedLabel={
-          item.sellTargetAlertedAt
-            ? item.sellTargetAlertedAt.toLocaleDateString("en-US", {
-                month: "short",
-                day: "numeric",
-                year: "numeric",
-                timeZone: "UTC",
-              })
-            : null
-        }
-        held={valuation.quantity}
-      />
-
-      <PriceFloorCard
-        itemId={item.id}
-        currency={itemCurrency}
-        floorCents={item.floorCents}
-        standing={floorStanding({
-          floorCents: item.floorCents,
-          floorCurrency: item.floorCurrency,
-          priceCents: latestPrice?.priceCents ?? null,
-          priceCurrency: latestPrice?.currency ?? null,
-        })}
-        alertedLabel={
-          item.floorAlertedAt
-            ? item.floorAlertedAt.toLocaleDateString("en-US", {
-                month: "short",
-                day: "numeric",
-                year: "numeric",
-                timeZone: "UTC",
-              })
-            : null
-        }
-        held={valuation.quantity}
-        avgCostCents={valuation.quantity > 0 ? valuation.avgCostCents : 0}
-      />
-
+        <PriceFloorCard
+          itemId={item.id}
+          currency={itemCurrency}
+          floorCents={item.floorCents}
+          standing={floorStanding({
+            floorCents: item.floorCents,
+            floorCurrency: item.floorCurrency,
+            priceCents: latestPrice?.priceCents ?? null,
+            priceCurrency: latestPrice?.currency ?? null,
+          })}
+          alertedLabel={
+            item.floorAlertedAt
+              ? item.floorAlertedAt.toLocaleDateString("en-US", {
+                  month: "short",
+                  day: "numeric",
+                  year: "numeric",
+                  timeZone: "UTC",
+                })
+              : null
+          }
+          held={valuation.quantity}
+          avgCostCents={valuation.quantity > 0 ? valuation.avgCostCents : 0}
+        />
       </div>
 
       {/* How it has done, and where the product is in its life. */}
-      <div className={`grid grid-cols-1 gap-4 [&>*]:h-full ${returns && returns.results.purchase.status !== "unavailable" && lifecycle ? "lg:grid-cols-2" : ""}`}>
-      {returns && returns.results.purchase.status !== "unavailable" && (
-        <ReturnBasisCard
-          results={returns.results}
-          basis={basis}
-          hrefs={basisHrefs}
-          currency={returns.currency}
-          vsIndex={returns.vsIndex}
-          benchLabel={returns.benchLabel}
-        />
-      )}
+      <div
+        className={`grid grid-cols-1 gap-4 [&>*]:h-full ${returns && returns.results.purchase.status !== "unavailable" && lifecycle ? "lg:grid-cols-2" : ""}`}
+      >
+        {returns && returns.results.purchase.status !== "unavailable" && (
+          <ReturnBasisCard
+            results={returns.results}
+            basis={basis}
+            hrefs={basisHrefs}
+            currency={returns.currency}
+            vsIndex={returns.vsIndex}
+            benchLabel={returns.benchLabel}
+          />
+        )}
 
-      {lifecycle && (
-        <LifecycleCard
-          lifecycle={lifecycle}
-          releasedOn={lifecycle.releasedOn}
-        />
-      )}
-
+        {lifecycle && (
+          <LifecycleCard
+            lifecycle={lifecycle}
+            releasedOn={lifecycle.releasedOn}
+          />
+        )}
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <div className="lg:col-span-2">
+        <div className="lg:col-span-2 flex flex-col gap-6">
+          {lots && (
+            <HeldLotsCard
+              view={lots}
+              currency={itemCurrency}
+              method={costMethod}
+            />
+          )}
           <Card className="overflow-hidden">
             <div className="px-4 py-3 border-b border-zinc-200 dark:border-zinc-800">
               <h2 className="font-medium">Transaction history</h2>
@@ -586,11 +781,47 @@ export default async function ItemDetailPage({
             <PriceHistoryChart
               points={priceHistory.points}
               currency={priceHistory.currency ?? itemCurrency}
+              marks={chartMarks}
+              avgCostCents={chartAvgCost}
             />
             {latestPrice?.source && latestPrice.source !== "manual" && (
               <div className="mt-2 text-xs text-zinc-500">
                 Latest price: {priceSourceLabel(latestPrice.source)} ·{" "}
                 {new Date(latestPrice.fetchedAt).toLocaleString()}
+              </div>
+            )}
+            {priceProblem && (
+              <div className="mt-1 text-xs text-amber-700 dark:text-amber-400">
+                Not updated: {priceProblem.note}{" "}
+                <span className="text-zinc-500">
+                  (tried{" "}
+                  {priceProblem.at.toLocaleDateString("en-US", {
+                    month: "short",
+                    day: "numeric",
+                  })}
+                  )
+                </span>
+              </div>
+            )}
+            {recentSwitch && (
+              <div className="mt-1 text-xs text-zinc-500">
+                Priced from {sourceLabel(recentSwitch.to)} since{" "}
+                {recentSwitch.at.toLocaleDateString("en-US", {
+                  month: "short",
+                  day: "numeric",
+                })}
+                ; before that, from {sourceLabel(recentSwitch.from)}. The step
+                from{" "}
+                {formatAmount(
+                  recentSwitch.fromCents,
+                  priceHistory.currency ?? itemCurrency,
+                )}{" "}
+                to{" "}
+                {formatAmount(
+                  recentSwitch.toCents,
+                  priceHistory.currency ?? itemCurrency,
+                )}{" "}
+                is a change of method, not a market move.
               </div>
             )}
           </div>
@@ -601,9 +832,9 @@ export default async function ItemDetailPage({
             <div className="mt-3 space-y-4">
               <div>
                 <p className="text-xs text-zinc-500 mb-3">
-                  Set the current market price per unit yourself. Items linked to
-                  the catalogue are priced from TCGplayer when you run Update all
-                  prices; the rest use eBay.
+                  Set the current market price per unit yourself. Items linked
+                  to the catalogue are priced from TCGplayer when you run Update
+                  all prices; the rest use eBay.
                 </p>
                 <MarketPriceForm
                   itemId={item.id}
@@ -642,8 +873,24 @@ export default async function ItemDetailPage({
                   lastAsk={lastSnkrdunkAsk}
                 />
               </div>
+              {item.snkrdunkId && (
+                <div className="pt-3 border-t border-zinc-200 dark:border-zinc-800">
+                  <SlabChecks
+                    itemId={item.id}
+                    name={item.name}
+                    cardNumber={item.cardNumber}
+                    snkrdunkId={item.snkrdunkId}
+                    title={item.snkrdunkTitle}
+                    gap={slabGap}
+                    now={new Date()}
+                  />
+                </div>
+              )}
               <div className="pt-3 border-t border-zinc-200 dark:border-zinc-800">
-                <EbayPricePanel itemId={item.id} initialQuery={item.ebayQuery} />
+                <EbayPricePanel
+                  itemId={item.id}
+                  initialQuery={item.ebayQuery}
+                />
               </div>
             </div>
           </details>
@@ -712,7 +959,9 @@ function Stat({
       <div className="mt-1 text-xl font-semibold tabular-nums leading-tight">
         {children}
       </div>
-      {hint && <div className="text-[11px] text-zinc-500 mt-0.5 truncate">{hint}</div>}
+      {hint && (
+        <div className="text-[11px] text-zinc-500 mt-0.5 truncate">{hint}</div>
+      )}
     </div>
   );
 }

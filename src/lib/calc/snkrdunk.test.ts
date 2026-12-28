@@ -4,6 +4,7 @@ import {
   guessSnkrdunkGrade,
   isSnkrdunkBasis,
   isSnkrdunkGrade,
+  isValuedAtSale,
   parseGradePrices,
   parseSearchResults,
   parsePriceText,
@@ -417,5 +418,14 @@ describe("scoreCandidate", () => {
   });
   it("is check for an empty keyword", () => {
     expect(scoreCandidate("", rayquaza).confidence).toBe("check");
+  });
+});
+
+describe("isValuedAtSale", () => {
+  it("needs both the sold basis and a sale to value it at", () => {
+    expect(isValuedAtSale({ snkrdunkPriceBasis: "sold", snkrdunkSoldCents: 35_100 })).toBe(true);
+    expect(isValuedAtSale({ snkrdunkPriceBasis: "sold", snkrdunkSoldCents: null })).toBe(false);
+    expect(isValuedAtSale({ snkrdunkPriceBasis: "ask", snkrdunkSoldCents: 35_100 })).toBe(false);
+    expect(isValuedAtSale({ snkrdunkPriceBasis: null, snkrdunkSoldCents: null })).toBe(false);
   });
 });

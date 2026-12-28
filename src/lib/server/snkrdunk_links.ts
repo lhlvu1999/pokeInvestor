@@ -25,13 +25,19 @@ export type SnkrdunkLinkRow = {
   linkedGrade: string | null;
   /** The grade the name says it is, to pre-select. Null when it doesn't say. */
   guessedGrade: SnkrdunkGradeKey | null;
+  /** The item's own card number, if it has one (used to check the link). */
+  cardNumber: string | null;
+  /** The linked card's title as last read from SNKRDUNK; null when not read yet. */
+  title: string | null;
 };
 
-/** Every graded-looking item (slabs), held ones first, then by name. */
+/** Every graded-looking item (slabs) and every linked one, held ones first, then by name. */
 export async function getSnkrdunkLinkList(): Promise<SnkrdunkLinkRow[]> {
   const all = await listItemsWithValuations();
   return all
-    .filter(({ item }) => looksGraded(item.name, item.tags))
+    // Slabs, and anything already linked (a link on something that is not named like a
+    // slab is worth seeing: it is probably a mistake).
+    .filter(({ item }) => looksGraded(item.name, item.tags) || item.snkrdunkId != null)
     .map(({ item, valuation, latestPrice }) => ({
       itemId: item.id,
       name: item.name,
@@ -42,6 +48,8 @@ export async function getSnkrdunkLinkList(): Promise<SnkrdunkLinkRow[]> {
       linkedId: item.snkrdunkId,
       linkedGrade: item.snkrdunkGrade,
       guessedGrade: guessSnkrdunkGrade(item.name, item.tags),
+      cardNumber: item.cardNumber,
+      title: item.snkrdunkId ? item.snkrdunkTitle : null,
     }))
     .sort(
       (a, b) =>

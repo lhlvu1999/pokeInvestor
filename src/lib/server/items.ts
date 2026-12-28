@@ -1,6 +1,11 @@
 "use server";
 
 import { MAX_TAG_LENGTH, MAX_TAGS_PER_ITEM } from "@/lib/calc/set_tags";
+import {
+  DEFAULT_SNKRDUNK_GRADE,
+  isSnkrdunkGrade,
+  parseProductRef,
+} from "@/lib/calc/snkrdunk";
 import { revalidatePath } from "next/cache";
 import { and, asc, desc, eq, ne, sql } from "drizzle-orm";
 import { z } from "zod";
@@ -15,10 +20,13 @@ import {
 } from "@/db/schema";
 import {
   computeHoldings,
+  oldestHeldAt,
   valueHoldings,
   type ItemValuation,
 } from "@/lib/calc/holdings";
+import { parsePopulation } from "@/lib/calc/psa_pop";
 import { itemMatchKey } from "@/lib/import";
+import { populationColumns } from "./psa_population";
 import { getCostMethod } from "./settings";
 import {
   attachCatalogProduct,
@@ -34,6 +42,24 @@ const itemSchema = z.object({
   sourceUrl: z.string().trim().url().optional().or(z.literal("")),
   pricechartingId: z.string().trim().max(50).optional().or(z.literal("")),
   note: z.string().trim().max(2000).optional().or(z.literal("")),
+  /** The PSA certificate number of a slab (digits), from the PSA lookup. */
+  psaCert: z
+    .string()
+    .trim()
+    .regex(/^\d{6,10}$/, "That is not a PSA certificate number.")
+    .optional()
+    .or(z.literal("")),
+  /** PSA's population for the slab, from the same lookup (checked before it is stored). */
+  psaPopulation: z.unknown().optional(),
+  /** Tags to start the item with (e.g. "slab"). */
+  tags: z
+    .array(z.string().trim().toLowerCase().min(1).max(MAX_TAG_LENGTH))
+    .max(MAX_TAGS_PER_ITEM)
+    .optional(),
+  /** Link a SNKRDUNK card and grade now, so a slab is priced from its lowest ask. */
+  snkrdunk: z
+    .object({ ref: z.string().trim(), grade: z.string().trim() })
+    .optional(),
   /** A catalogue product or card the person picked: the item is linked to it. */
   catalogProductId: z.number().int().positive().optional(),
   /**
@@ -60,6 +86,24 @@ export async function createItem(
     return { ok: false, error: parsed.error.issues[0]?.message ?? "Invalid" };
   }
 
+  // A SNKRDUNK card to link now: an address or number, and a grade (PSA 10 if blank).
+  let snkrdunkId: string | null = null;
+  let snkrdunkGrade: string | null = null;
+  if (parsed.data.snkrdunk && parsed.data.snkrdunk.ref !== "") {
+    snkrdunkId = parseProductRef(parsed.data.snkrdunk.ref);
+    if (!snkrdunkId) {
+      return {
+        ok: false,
+        error:
+          "Paste the SNKRDUNK card page address (…/trading-cards/12345) or just its number.",
+      };
+    }
+    snkrdunkGrade = parsed.data.snkrdunk.grade || DEFAULT_SNKRDUNK_GRADE;
+    if (!isSnkrdunkGrade(snkrdunkGrade)) {
+      return { ok: false, error: "Unknown SNKRDUNK grade." };
+    }
+  }
+
   const [created] = await db
     .insert(items)
     .values({
@@ -70,6 +114,14 @@ export async function createItem(
       sourceUrl: toNullable(parsed.data.sourceUrl),
       pricechartingId: toNullable(parsed.data.pricechartingId),
       note: toNullable(parsed.data.note),
+      psaCert: toNullable(parsed.data.psaCert),
+      // Only with a certificate: a population belongs to a slab that has one.
+      ...(toNullable(parsed.data.psaCert)
+        ? populationColumns(parsePopulation(parsed.data.psaPopulation))
+        : {}),
+      ...(parsed.data.tags ? { tags: [...new Set(parsed.data.tags)] } : {}),
+      snkrdunkId,
+      snkrdunkGrade,
     })
     .returning();
 
@@ -78,10 +130,15 @@ export async function createItem(
   let link: LinkSummary | null = null;
   try {
     if (parsed.data.catalogProductId != null) {
-      link = await attachCatalogProduct(created.id, parsed.data.catalogProductId, "picked");
+      link = await attachCatalogProduct(
+        created.id,
+        parsed.data.catalogProductId,
+        "picked",
+      );
     } else if (parsed.data.autoLink) {
       const productId = await findConfidentSealed(created.name, created.tags);
-      if (productId != null) link = await attachCatalogProduct(created.id, productId, "auto");
+      if (productId != null)
+        link = await attachCatalogProduct(created.id, productId, "auto");
     }
   } catch (err) {
     console.error("createItem: catalogue link failed", err);
@@ -444,17 +501,32 @@ export async function renameItem(
   });
 }
 
+/**
+ * The newest stored price of every item, by one index lookup per item (the (item, time)
+ * index answers "newest row for this item" without reading the rest), so the cost does not
+ * grow with the price history, which gains a row per item per refresh. It used to read the
+ * whole history on most pages and keep the first row per item.
+ */
 async function getLatestPricesByItem(): Promise<Map<string, MarketPrice>> {
-  const rows = await db
+  const latest = db
     .select()
     .from(marketPrices)
-    .orderBy(desc(marketPrices.fetchedAt));
-  const out = new Map<string, MarketPrice>();
-  for (const r of rows) {
-    if (out.has(r.itemId)) continue;
-    out.set(r.itemId, r);
-  }
-  return out;
+    .where(eq(marketPrices.itemId, items.id))
+    .orderBy(desc(marketPrices.fetchedAt))
+    .limit(1)
+    .as("latest");
+  const rows = await db
+    .select({
+      id: latest.id,
+      itemId: latest.itemId,
+      priceCents: latest.priceCents,
+      currency: latest.currency,
+      source: latest.source,
+      fetchedAt: latest.fetchedAt,
+    })
+    .from(items)
+    .innerJoinLateral(latest, sql`true`);
+  return new Map(rows.map((r) => [r.itemId, r]));
 }
 
 export type ItemWithValuation = {
@@ -464,6 +536,8 @@ export type ItemWithValuation = {
   /** Timestamp of the most recent transaction, or null if none. Feeds
    * the "recently-touched first" default sort on the items list. */
   lastTxAt: Date | null;
+  /** When the oldest unit still held was bought; null when nothing is held. */
+  oldestHeldAt: Date | null;
 };
 
 export async function listItemsWithValuations(): Promise<ItemWithValuation[]> {
@@ -494,6 +568,7 @@ export async function listItemsWithValuations(): Promise<ItemWithValuation[]> {
       valuation: valueHoldings(snap, latestPrice?.priceCents ?? null),
       latestPrice,
       lastTxAt,
+      oldestHeldAt: oldestHeldAt(itemTxs, method),
     };
   });
 }
@@ -519,12 +594,20 @@ export async function getItemDetail(id: string): Promise<ItemDetail | null> {
     .orderBy(desc(marketPrices.fetchedAt))
     .limit(1);
 
-  const snap = computeHoldings(itemTxs, await getCostMethod());
+  const method = await getCostMethod();
+  const snap = computeHoldings(itemTxs, method);
   const valuation = valueHoldings(snap, latestPrice?.priceCents ?? null);
   const lastTxAt =
     itemTxs.length === 0
       ? null
       : new Date(Math.max(...itemTxs.map((t) => t.occurredAt.getTime())));
 
-  return { item, valuation, latestPrice, lastTxAt, transactions: itemTxs };
+  return {
+    item,
+    valuation,
+    latestPrice,
+    lastTxAt,
+    oldestHeldAt: oldestHeldAt(itemTxs, method),
+    transactions: itemTxs,
+  };
 }

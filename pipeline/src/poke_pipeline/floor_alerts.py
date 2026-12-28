@@ -30,13 +30,13 @@ import logging
 from dataclasses import dataclass
 from typing import Any
 
-import httpx
 from psycopg import Connection
 
 from poke_pipeline import webhook_batches as wb
 from poke_pipeline.config import load_settings
 from poke_pipeline.db import connection
 from poke_pipeline.watchlist_alerts import format_money
+from poke_pipeline.webhook import post_text
 
 MAX_MESSAGE_CHARS = wb.MAX_MESSAGE_CHARS
 
@@ -197,14 +197,7 @@ def _set_alerted(conn: Connection[Any], ids: list[str], alerted: bool) -> None:
 
 
 def _post(webhook_url: str, text: str) -> bool:
-    try:
-        with httpx.Client(timeout=10.0) as client:
-            r = client.post(webhook_url, json={"text": text, "content": text})
-            r.raise_for_status()
-        return True
-    except Exception as e:
-        log.warning("floor-alerts: webhook POST failed: %s", e)
-        return False
+    return post_text(webhook_url, text, who="floor-alerts")
 
 
 def run(*, dry_run: bool = False, webhook_url: str | None = None) -> Result:

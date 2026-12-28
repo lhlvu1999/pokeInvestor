@@ -48,6 +48,18 @@ export function isSnkrdunkBasis(v: string): v is SnkrdunkBasis {
 }
 
 /**
+ * Whether a slab is valued at the last SNKRDUNK sale you typed in, rather than at the ask.
+ * Its price is then written once (when the sale is entered) and the daily refresh leaves
+ * it alone, so it does not move and its age is expected, not a sign of a stuck refresh.
+ */
+export function isValuedAtSale(item: {
+  snkrdunkPriceBasis: string | null;
+  snkrdunkSoldCents: number | null;
+}): boolean {
+  return item.snkrdunkPriceBasis === "sold" && item.snkrdunkSoldCents != null;
+}
+
+/**
  * A sale date typed as YYYY-MM-DD. Must be a real calendar date and not in the
  * future (one day of slack: it is usually "today" where the person lives, which
  * can be tomorrow in UTC).

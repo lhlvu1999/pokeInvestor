@@ -9,7 +9,8 @@ import { HistoryTable, type HistoryRow } from "./HistoryTable";
 import { RecentlyDeleted } from "./RecentlyDeleted";
 import { listDeletedTransactions } from "@/lib/server/transactions";
 import { getPurchaseFunding } from "@/lib/server/capital";
-import { getDisplayCurrency } from "@/lib/server/settings";
+import { getCostMethod, getDisplayCurrency } from "@/lib/server/settings";
+import { saleCosts } from "@/lib/calc/holdings";
 import { safe } from "@/lib/server/safe";
 
 export default async function HistoryPage() {
@@ -35,16 +36,48 @@ export default async function HistoryPage() {
       note: transactions.note,
       lotId: transactions.lotId,
       exitReason: transactions.exitReason,
+      status: transactions.status,
+      shippingCents: transactions.shippingCents,
     })
     .from(transactions)
     .innerJoin(items, eq(transactions.itemId, items.id))
     .orderBy(desc(transactions.occurredAt));
 
+  // What each sale's units cost, from the same replay the totals use, so a sale's
+  // profit here adds up with the realized profit shown elsewhere. An item whose history
+  // cannot be replayed (it should not happen) just shows no profit on its sales.
+  const method = await getCostMethod();
+  const byItem = new Map<string, typeof rows>();
+  for (const r of rows) {
+    const list = byItem.get(r.itemId) ?? [];
+    list.push(r);
+    byItem.set(r.itemId, list);
+  }
+  const costOf = new Map<string, number>();
+  for (const [itemId, list] of byItem) {
+    if (!list.some((r) => r.type === "sell")) continue;
+    try {
+      for (const [id, cost] of saleCosts(list, method)) costOf.set(id, cost);
+    } catch (err) {
+      console.error(`[history] could not work out sale profits for item ${itemId}:`, err);
+    }
+  }
+
   // Convert the Date to plain string for serializable client props.
   const data: HistoryRow[] = rows.map((r) => ({
-    ...r,
+    id: r.id,
+    itemId: r.itemId,
+    itemName: r.itemName,
+    type: r.type,
+    quantity: r.quantity,
+    finalValueCents: r.finalValueCents,
+    currency: r.currency,
     occurredAt: r.occurredAt.toISOString(),
+    note: r.note,
+    lotId: r.lotId,
+    exitReason: r.exitReason,
     funding: r.type === "buy" ? (funding[r.id] ?? null) : null,
+    cost: r.type === "sell" ? (costOf.get(r.id) ?? null) : null,
   }));
 
   // Distinct item names + their most-recent currency for the bulk-paste

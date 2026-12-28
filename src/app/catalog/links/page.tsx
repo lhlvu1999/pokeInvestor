@@ -25,7 +25,9 @@ export default async function CatalogLinksPage() {
           The catalogue lists every English and Japanese Pokémon set and its
           sealed products with daily TCGplayer prices. Linking an item to its
           product lets the app show that price beside your eBay one. These are
-          suggestions: check each before saving.
+          suggestions: check each before saving. Items you no longer hold are
+          listed after the ones you hold: linking them puts their purchases and
+          sales into the Buying and Selling reports and the returns by set.
         </p>
       </div>
 

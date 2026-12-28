@@ -9,6 +9,9 @@
  * when the number behind it doesn't exist (no price, no sales, no mentions).
  */
 
+import { gapText } from "./buy_gaps";
+import { sourceName } from "./realizable";
+
 /** A price older than this is called out as stale. */
 export const STALE_PRICE_DAYS = 3;
 /** Week-on-week moves smaller than this are noise, not news. */
@@ -42,6 +45,13 @@ export type ItemSummaryInput = {
     bearish: number;
     channels: number;
   } | null;
+  /**
+   * Where the catalogue price stands in its last 90 days (0 the low, 1 the high); null or left out
+   * when it cannot be placed. Only said for something you hold.
+   */
+  rangePosition?: number | null;
+  /** What your purchases came to against the market price on the day (see `itemPaidVsMarket`). */
+  paidVsMarket?: { source: string; purchases: number; ratio: number } | null;
   /** Formats a minor-unit amount in the item's currency. */
   money: (minor: number) => string;
 };
@@ -97,6 +107,19 @@ export function summarizeItem(i: ItemSummaryInput): SummaryLine[] {
     });
   }
 
+  if (i.paidVsMarket && Number.isFinite(i.paidVsMarket.ratio)) {
+    const p = i.paidVsMarket;
+    const share = `${Math.round(p.ratio * 100)}% of it (${gapText(p.ratio)})`;
+    out.push({
+      group: 0,
+      text: `Set against ${sourceName(p.source)}'s price on the day, ${
+        p.purchases === 1
+          ? `your purchase of it came to ${share}`
+          : `your ${p.purchases} purchases of it came to ${share} in all`
+      }.`,
+    });
+  }
+
   // ── Value ─────────────────────────────────────────────────────────
   if (i.held > 0) {
     if (i.marketPrice == null) {
@@ -131,6 +154,24 @@ export function summarizeItem(i: ItemSummaryInput): SummaryLine[] {
     out.push({
       group: 1,
       text: `Over the past week the price ${i.weekChangePct > 0 ? "rose" : "fell"} ${pct(i.weekChangePct)} (prices are estimates, so small moves are noise).`,
+    });
+  }
+
+  if (
+    i.held > 0 &&
+    i.rangePosition != null &&
+    Number.isFinite(i.rangePosition)
+  ) {
+    const at = Math.round(i.rangePosition * 100);
+    out.push({
+      group: 1,
+      text: `The catalogue price is ${at}% of the way up its last 90 days (0% is the lowest price, 100% the highest)${
+        i.rangePosition >= 0.9
+          ? ", so near the top of its range"
+          : i.rangePosition <= 0.1
+            ? ", so near the bottom of its range"
+            : ""
+      }.`,
     });
   }
 

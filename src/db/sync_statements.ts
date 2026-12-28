@@ -27,10 +27,18 @@ export const SCHEMA_STATEMENTS: string[] = [
   `ALTER TABLE items ADD COLUMN IF NOT EXISTS ebay_query text`,
   `ALTER TABLE items ADD COLUMN IF NOT EXISTS snkrdunk_id text`,
   `ALTER TABLE items ADD COLUMN IF NOT EXISTS snkrdunk_grade text`,
+  `ALTER TABLE items ADD COLUMN IF NOT EXISTS snkrdunk_title text`,
   `ALTER TABLE items ADD COLUMN IF NOT EXISTS snkrdunk_sold_cents bigint`,
   `ALTER TABLE items ADD COLUMN IF NOT EXISTS snkrdunk_sold_currency varchar(3)`,
   `ALTER TABLE items ADD COLUMN IF NOT EXISTS snkrdunk_sold_on date`,
   `ALTER TABLE items ADD COLUMN IF NOT EXISTS snkrdunk_price_basis text`,
+  `ALTER TABLE items ADD COLUMN IF NOT EXISTS psa_cert text`,
+  `CREATE INDEX IF NOT EXISTS items_psa_cert_idx ON items (psa_cert) WHERE psa_cert IS NOT NULL`,
+  `ALTER TABLE items ADD COLUMN IF NOT EXISTS psa_pop_total integer`,
+  `ALTER TABLE items ADD COLUMN IF NOT EXISTS psa_pop_higher integer`,
+  `ALTER TABLE items ADD COLUMN IF NOT EXISTS psa_pop_at timestamptz`,
+  `ALTER TABLE items ADD COLUMN IF NOT EXISTS price_problem text`,
+  `ALTER TABLE items ADD COLUMN IF NOT EXISTS price_problem_at timestamptz`,
   `ALTER TABLE items ADD COLUMN IF NOT EXISTS tags text[] NOT NULL DEFAULT ARRAY[]::text[]`,
   `CREATE INDEX IF NOT EXISTS items_tags_idx ON items USING gin (tags)`,
   `ALTER TABLE items ADD COLUMN IF NOT EXISTS aliases text[] NOT NULL DEFAULT ARRAY[]::text[]`,
@@ -67,6 +75,23 @@ export const SCHEMA_STATEMENTS: string[] = [
    )`,
   `CREATE UNIQUE INDEX IF NOT EXISTS price_holds_pending_item_source_uniq ON price_holds USING btree (item_id, source) WHERE status = 'pending'`,
   `CREATE INDEX IF NOT EXISTS price_holds_status_idx ON price_holds USING btree (status)`,
+
+  // US asking prices looked up only to compare with a slab's SNKRDUNK ask (never a valuation).
+  `CREATE TABLE IF NOT EXISTS price_comparisons (
+     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+     item_id uuid NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+     source text NOT NULL,
+     price_cents bigint NOT NULL,
+     currency varchar(3) NOT NULL,
+     raw_cents bigint NOT NULL,
+     raw_currency varchar(3) NOT NULL,
+     confidence text NOT NULL,
+     sample_size integer NOT NULL,
+     total_matching integer NOT NULL,
+     query text NOT NULL,
+     fetched_at timestamptz NOT NULL DEFAULT now()
+   )`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS price_comparisons_item_source_uniq ON price_comparisons USING btree (item_id, source)`,
 
   // Past exchange rates (per 1 USD), for reports about past sales.
   `CREATE TABLE IF NOT EXISTS fx_history (
@@ -285,6 +310,16 @@ export const SCHEMA_STATEMENTS: string[] = [
   `ALTER TABLE watchlist_items ADD COLUMN IF NOT EXISTS ask_hold_first_seen_at timestamptz`,
   `ALTER TABLE watchlist_items ADD COLUMN IF NOT EXISTS ask_checked_at timestamptz`,
   `ALTER TABLE watchlist_items ADD COLUMN IF NOT EXISTS ask_message text`,
+  `ALTER TABLE watchlist_items ADD COLUMN IF NOT EXISTS catalog_product_id bigint REFERENCES catalog_products(product_id) ON DELETE SET NULL`,
   `CREATE INDEX IF NOT EXISTS watchlist_items_item_idx ON watchlist_items (item_id)`,
   `CREATE INDEX IF NOT EXISTS watchlist_items_hit_idx ON watchlist_items (hit_at)`,
+
+  // A US comparison price can belong to a watched card as well as to an item.
+  `ALTER TABLE price_comparisons ALTER COLUMN item_id DROP NOT NULL`,
+  `ALTER TABLE price_comparisons ADD COLUMN IF NOT EXISTS watch_id uuid REFERENCES watchlist_items(id) ON DELETE CASCADE`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS price_comparisons_watch_source_uniq ON price_comparisons USING btree (watch_id, source)`,
+  `DO $$ BEGIN
+     ALTER TABLE price_comparisons ADD CONSTRAINT price_comparisons_one_owner
+       CHECK ((item_id IS NULL) <> (watch_id IS NULL));
+   EXCEPTION WHEN duplicate_object THEN null; END $$`,
 ];

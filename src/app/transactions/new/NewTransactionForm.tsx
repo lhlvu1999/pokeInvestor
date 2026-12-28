@@ -5,6 +5,9 @@ import { useMemo, useRef, useState, useTransition } from "react";
 import { createTransaction } from "@/lib/server/transactions";
 import { useToast } from "@/components/Toast";
 import { suggestedTotal } from "@/lib/calc/entry_hints";
+import { entryCheck, type Tone } from "@/lib/calc/entry_check";
+import type { CostMethod, QueueLike } from "@/lib/calc/holdings";
+import { isAfterLatest, previewSale } from "@/lib/calc/sale_preview";
 import { defaultsToZeroValue, type ExitReason } from "@/lib/calc/exit_reason";
 import { ExitReasonPicker } from "@/components/ExitReasonPicker";
 import {
@@ -21,6 +24,7 @@ import {
   minorToDecimalString,
   parseAmountLoose,
 } from "@/lib/currency";
+import { RangeBar } from "@/components/RangeBar";
 import { ItemPicker, type PickerOption } from "./ItemPicker";
 
 type Option = { id: string; name: string; imageUrl: string | null };
@@ -31,13 +35,23 @@ function nowLocalIso() {
   return new Date(d.getTime() - offsetMs).toISOString().slice(0, 16);
 }
 
+const TONE_CLASS: Record<Tone, string> = {
+  good: "text-emerald-700 dark:text-emerald-400",
+  neutral: "",
+  warn: "text-amber-700 dark:text-amber-400",
+};
+
 export function NewTransactionForm({
   items,
   itemCurrency,
   itemHeld,
   itemMarket,
   itemLastBuy,
+  itemLots,
+  itemLastTxAt,
+  costMethod,
   itemSet,
+  itemRange,
   defaultItemId,
   defaultType,
   defaultExit,
@@ -50,8 +64,16 @@ export function NewTransactionForm({
   itemMarket: Record<string, { priceMinor: number; currency: string }>;
   /** Per-unit item cost of the most recent buy (excl. shipping), by item id. */
   itemLastBuy: Record<string, number>;
+  /** The units held per item, oldest first, with what they cost (to try a sale against). */
+  itemLots: Record<string, QueueLike[]>;
+  /** When each held item was last touched (ms since the epoch). */
+  itemLastTxAt: Record<string, number>;
+  /** How a sale picks the units that leave (the profit depends on it). */
+  costMethod: CostMethod;
   /** The catalogue set each linked item belongs to, by item id. */
   itemSet: Record<string, string>;
+  /** Where each linked item's catalogue price stands in its last 90 days, 0 (low) to 1 (high). */
+  itemRange: Record<string, number>;
   defaultItemId: string | null;
   defaultType: "buy" | "sell";
   /** Pre-selected exit reason, from a "Gift / lost / opened" link. */
@@ -86,6 +108,10 @@ export function NewTransactionForm({
   );
   const [shippingStr, setShippingStr] = useState("");
   const [received, setReceived] = useState(true);
+  // The time of the entry: it decides which units a sale draws on, so the profit preview
+  // reads it. A phone's date-time box gives "YYYY-MM-DDTHH:mm" in local time.
+  const [occurredStr, setOccurredStr] = useState(nowLocalIso);
+  const occurredMs = occurredStr ? new Date(occurredStr).getTime() : Number.NaN;
 
   // Live total = item cost + shipping, formatted in the picked currency.
   // Invalid inputs (e.g. mid-typing) yield null and we hide the total preview.
@@ -118,6 +144,16 @@ export function NewTransactionForm({
   const lastBuyTotal =
     type === "buy" && lastBuy != null ? suggestedTotal(lastBuy, qty) : null;
 
+  // The price typed, per unit, set beside the market price and the last buy.
+  const itemMinor = useMemo(() => {
+    if (itemCostStr.trim() === "") return null;
+    try {
+      return parseAmountLoose(itemCostStr, currency);
+    } catch {
+      return null;
+    }
+  }, [itemCostStr, currency]);
+
   const selectedItemName = useMemo(
     () => items.find((it) => it.id === selectedItemId)?.name ?? "",
     [items, selectedItemId],
@@ -134,6 +170,35 @@ export function NewTransactionForm({
   }
 
   const isExit = type === "sell" && exitReason !== "sold";
+  // What the sale would earn: the same queue the saved sale draws from, tried first.
+  const saleAfterLatest =
+    type === "sell" &&
+    selectedItemId !== "" &&
+    isAfterLatest(occurredMs, itemLastTxAt[selectedItemId] ?? null);
+  const saleBackdated =
+    type === "sell" &&
+    selectedItemId !== "" &&
+    Number.isFinite(occurredMs) &&
+    !saleAfterLatest;
+  const salePreview =
+    saleAfterLatest && totalPreview
+      ? previewSale(
+          itemLots[selectedItemId] ?? [],
+          qty,
+          totalPreview.minor,
+          costMethod,
+        )
+      : null;
+  const check = isExit
+    ? null
+    : entryCheck({
+        type,
+        itemMinor,
+        quantity: qty,
+        marketUnit:
+          market && market.currency === currency ? market.priceMinor : null,
+        lastBuyUnit: type === "buy" ? (lastBuy ?? null) : null,
+      });
 
   function onSubmit(formData: FormData) {
     setError(null);
@@ -348,6 +413,47 @@ export function NewTransactionForm({
               )}
             </div>
           )}
+          {selectedItemId && itemRange[selectedItemId] != null && (
+            <div className="mt-1.5 text-[11px] text-zinc-500 leading-relaxed">
+              Its catalogue price is{" "}
+              <span className="inline-block align-middle mx-0.5">
+                <RangeBar position={itemRange[selectedItemId]} />
+              </span>{" "}
+              <span className="font-medium tabular-nums text-zinc-700 dark:text-zinc-300">
+                {Math.round(itemRange[selectedItemId] * 100)}%
+              </span>{" "}
+              of the way up its last 90 days
+            </div>
+          )}
+          {check && (
+            <div
+              className="mt-1.5 flex flex-col gap-0.5 text-[11px]"
+              aria-live="polite"
+            >
+              <div className="text-zinc-600 dark:text-zinc-400 tabular-nums">
+                {formatAmount(check.unit, currency)} each
+                {check.market && (
+                  <>
+                    {" · "}
+                    <span className={TONE_CLASS[check.market.tone]}>
+                      {check.market.text} market
+                    </span>
+                  </>
+                )}
+                {check.lastBuy && (
+                  <>
+                    {" · "}
+                    {check.lastBuy.text} your last buy
+                  </>
+                )}
+              </div>
+              {check.slip && (
+                <div className="text-amber-700 dark:text-amber-400">
+                  {check.slip}
+                </div>
+              )}
+            </div>
+          )}
           <div className="text-[10px] text-zinc-500 mt-1">
             Tip: <code>5m</code> = 5,000,000 · <code>2.5k</code> = 2,500
           </div>
@@ -377,6 +483,49 @@ export function NewTransactionForm({
           </span>
         </div>
       )}
+      {saleBackdated && totalPreview && (
+        <div className="text-xs text-zinc-500 -mt-2">
+          Profit isn&apos;t shown: this is dated before your latest entry for
+          this item, so which units it draws on (and what they cost) is worked
+          out when you save.
+        </div>
+      )}
+      {salePreview && (
+        <div className="text-xs text-zinc-500 -mt-2" aria-live="polite">
+          {isExit ? "Writes off" : "Profit on this sale"}:{" "}
+          <span
+            className={`font-medium tabular-nums ${
+              salePreview.profit > 0
+                ? "text-emerald-700 dark:text-emerald-400"
+                : salePreview.profit < 0
+                  ? "text-rose-600 dark:text-rose-400"
+                  : "text-zinc-900 dark:text-zinc-100"
+            }`}
+          >
+            {isExit
+              ? formatAmount(
+                  Math.max(0, salePreview.cost - (totalPreview?.minor ?? 0)),
+                  currency,
+                )
+              : `${salePreview.profit > 0 ? "+" : salePreview.profit < 0 ? "−" : ""}${formatAmount(Math.abs(salePreview.profit), currency)}`}
+          </span>
+          {!isExit && salePreview.margin != null && (
+            <span className="tabular-nums">
+              {" "}
+              ({salePreview.margin >= 0 ? "+" : "−"}
+              {Math.abs(salePreview.margin * 100).toFixed(1)}% on cost)
+            </span>
+          )}
+          <span>
+            {" "}
+            · the {qty === 1 ? "unit" : `${qty} units`} cost{" "}
+            {formatAmount(salePreview.cost, currency)}
+            {costMethod === "fifo"
+              ? " (oldest first)"
+              : " (average cost)"} · {salePreview.left} left
+          </span>
+        </div>
+      )}
 
       {type === "buy" && (
         <Field label="Fulfillment" htmlFor="received">
@@ -402,7 +551,8 @@ export function NewTransactionForm({
           name="occurredAt"
           type="datetime-local"
           required
-          defaultValue={nowLocalIso()}
+          value={occurredStr}
+          onChange={(e) => setOccurredStr(e.target.value)}
         />
       </Field>
 

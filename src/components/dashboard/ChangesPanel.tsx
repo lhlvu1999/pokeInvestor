@@ -156,6 +156,7 @@ function Body({
   const nothingRepriced = v.moved === 0;
   const quiet =
     nothingRepriced &&
+    v.switched.count === 0 &&
     a.buys.count + a.sells.count + a.exits.count === 0 &&
     data.watch.length === 0 &&
     data.mentions.length === 0;
@@ -168,8 +169,9 @@ function Body({
         </div>
         {nothingRepriced ? (
           <div className="mt-1 text-sm text-zinc-600 dark:text-zinc-400">
-            No prices were refreshed in the last {label}, so there is no move to
-            report.
+            {v.switched.count > 0
+              ? `No price moved within the source it was already priced from in the last ${label}.`
+              : `No prices were refreshed in the last ${label}, so there is no move to report.`}
             {v.lastRefreshAt != null && (
               <>
                 {" "}
@@ -189,6 +191,16 @@ function Body({
               {when(data.start)}
             </div>
           </>
+        )}
+        {v.switched.count > 0 && (
+          <p className="mt-2 text-[11px] text-zinc-500">
+            Not counted as a move: {v.switched.count} item
+            {v.switched.count === 1 ? "" : "s"} now priced from a different source
+            {v.switched.mostly ? ` (mostly ${v.switched.mostly})` : ""}, worth{" "}
+            {signed(v.switched.impact, c)} between the two methods. A new
+            source is a different way of estimating the price, not a move in the
+            market.
+          </p>
         )}
         {(v.notRefreshed > 0 || v.noBaseline > 0 || v.unpriced > 0) &&
           !nothingRepriced && (

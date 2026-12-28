@@ -37,13 +37,13 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-import httpx
 from psycopg import Connection
 
 from poke_pipeline.config import load_settings
 from poke_pipeline.db import connection
 from poke_pipeline.replay import Replay, Tx, held_on, replay
 from poke_pipeline.watchlist_alerts import _SYMBOLS, _ZERO_DECIMAL
+from poke_pipeline.webhook import post_text
 
 log = logging.getLogger(__name__)
 
@@ -523,14 +523,7 @@ def fetch_inputs(conn: Connection[Any], now: datetime) -> Inputs:
 
 
 def _post(webhook_url: str, text: str) -> bool:
-    try:
-        with httpx.Client(timeout=10.0) as client:
-            r = client.post(webhook_url, json={"text": text, "content": text})
-            r.raise_for_status()
-        return True
-    except Exception as e:
-        log.warning("weekly-digest: webhook POST failed: %s", e)
-        return False
+    return post_text(webhook_url, text, who="weekly-digest")
 
 
 @dataclass(frozen=True)

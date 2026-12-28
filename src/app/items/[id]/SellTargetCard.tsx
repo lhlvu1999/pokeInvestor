@@ -3,6 +3,8 @@
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { Card } from "@/components/ui";
+import { TargetSuggestions } from "@/app/watchlist/TargetSuggestions";
+import type { SellSuggestion } from "@/lib/calc/sell_suggest";
 import { useToast } from "@/components/Toast";
 import type { TargetStanding } from "@/lib/calc/sell_target";
 import { formatAmount } from "@/lib/currency";
@@ -23,9 +25,12 @@ export function SellTargetCard({
   standing,
   alertedLabel,
   held,
+  suggestions = [],
 }: {
   itemId: string;
   currency: string;
+  /** Anchors to fill the box with (cost plus a share, the recent high, a step above now). */
+  suggestions?: ReadonlyArray<SellSuggestion>;
   targetCents: number | null;
   standing: TargetStanding;
   /** "Nov 20, 2026" when an alert has been sent for the current target. */
@@ -136,6 +141,16 @@ export function SellTargetCard({
           </button>
         )}
       </div>
+      {suggestions.length > 0 && (
+        <div className="mt-2">
+          <TargetSuggestions
+            suggestions={suggestions}
+            value={text}
+            onPick={setText}
+            currency={currency}
+          />
+        </div>
+      )}
       {error && (
         <div className="mt-2 text-sm text-rose-600 dark:text-rose-400">
           {error}

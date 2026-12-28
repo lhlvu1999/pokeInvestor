@@ -16,6 +16,9 @@ import {
   type RawCsvRow,
 } from "@/lib/import";
 import { importParsedRows } from "@/lib/server/import";
+import { canAddNewPart } from "@/lib/calc/import_dupes";
+import { RepeatNotice } from "./RepeatNotice";
+import { useRepeatCheck } from "./useRepeatCheck";
 
 type State =
   | {
@@ -94,6 +97,9 @@ export function ImportForm({ defaultCurrency }: { defaultCurrency: string }) {
     return buildPreview(state.raw, { valueMultiplier: multiplier, dateOrder });
   }, [state, multiplier, dateOrder]);
 
+  // Which rows are already in your history (left out of the import unless you say otherwise).
+  const repeatCheck = useRepeatCheck(preview?.rows ?? null, currency);
+
   function load(text: string, source: string) {
     setSubmitError(null);
     setSuccess(null);
@@ -127,9 +133,11 @@ export function ImportForm({ defaultCurrency }: { defaultCurrency: string }) {
     startTransition(async () => {
       const res = await importParsedRows({
         currency,
-        rows: preview.rows.map((r) => ({
+        rows: repeatCheck.plan(preview.rows).map((r) => ({
           itemDisplayName: r.itemDisplayName,
           transactions: r.transactions,
+          // A sale added to a purchase that is already there joins its lot.
+          ...(r.lotId !== undefined ? { lotId: r.lotId } : {}),
         })),
       });
       if (!res.ok) {
@@ -138,6 +146,8 @@ export function ImportForm({ defaultCurrency }: { defaultCurrency: string }) {
       }
       setSuccess(res.data);
       setState({ kind: "idle" });
+      // What was imported is history now: the same rows loaded again must be looked up afresh.
+      repeatCheck.reset();
       router.refresh();
     });
   }
@@ -305,6 +315,7 @@ export function ImportForm({ defaultCurrency }: { defaultCurrency: string }) {
           pending={pending}
           submitError={submitError}
           onConfirm={onConfirm}
+          check={repeatCheck}
         />
       )}
     </div>
@@ -318,6 +329,7 @@ function PreviewView({
   pending,
   submitError,
   onConfirm,
+  check,
 }: {
   preview: ImportPreview;
   fileName: string;
@@ -325,8 +337,16 @@ function PreviewView({
   pending: boolean;
   submitError: string | null;
   onConfirm: () => void;
+  /** What the check against your history found (see `useRepeatFlags`). */
+  check: ReturnType<typeof useRepeatCheck>;
 }) {
   const { rows, errors, uniqueItems, totalBuys, totalSells } = preview;
+  const { includeRepeats } = check;
+  const planned = check.plan(rows);
+  const toImport = planned.length;
+  // Partly-there rows whose new part is added to the purchase already there.
+  const newPartRows = planned.filter((r) => r.lotId !== undefined).length;
+  const held = rows.length - toImport;
   const totalInvested = rows.reduce((acc, r) => {
     const buy = r.transactions.find((t) => t.type === "buy");
     return acc + (buy ? buy.amountMinor : 0);
@@ -359,10 +379,26 @@ function PreviewView({
             )}
           </div>
         </div>
-        <Button onClick={onConfirm} disabled={pending || rows.length === 0}>
-          {pending ? "Importing..." : `Import ${rows.length} rows`}
+        <Button
+          onClick={onConfirm}
+          disabled={pending || toImport === 0 || check.status === "checking"}
+        >
+          {pending ? "Importing..." : `Import ${toImport} rows`}
         </Button>
       </div>
+
+      <RepeatNotice
+        status={check.status}
+        repeats={check.repeats}
+        partial={check.partial}
+        total={rows.length}
+        includeRepeats={includeRepeats}
+        onIncludeRepeats={check.setIncludeRepeats}
+        partialMode={check.partialMode}
+        onPartialMode={check.setPartialMode}
+        newPartRows={newPartRows}
+        className="border-b border-zinc-200 dark:border-zinc-800"
+      />
 
       {submitError && (
         <div className="px-4 py-2 text-sm text-rose-600 dark:text-rose-400 border-b border-zinc-200 dark:border-zinc-800">
@@ -384,13 +420,41 @@ function PreviewView({
             </tr>
           </thead>
           <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800">
-            {rows.slice(0, 200).map((r) => {
+            {rows.slice(0, 200).map((r, i) => {
               const buy = r.transactions.find((t) => t.type === "buy");
               const sell = r.transactions.find((t) => t.type === "sell");
+              const match = check.matches?.[i] ?? "new";
+              const rowCheck = check.checks?.[i];
+              // What happens to this row, for its tag and whether it is dimmed.
+              const note =
+                match === "repeat"
+                  ? includeRepeats
+                    ? "already in history: added again"
+                    : "already in history: left out"
+                  : match === "partial"
+                    ? check.partialMode === "all"
+                      ? "partly in history: added whole"
+                      : check.partialMode === "newPart" &&
+                          rowCheck &&
+                          canAddNewPart(r, rowCheck)
+                        ? "partly in history: only the sale is added"
+                        : "partly in history: left out"
+                    : null;
+              const leftOut = note?.endsWith("left out") ?? false;
               return (
-                <tr key={r.rowIndex}>
+                <tr
+                  key={r.rowIndex}
+                  className={leftOut ? "opacity-50" : undefined}
+                >
                   <td className="px-3 py-1.5 text-zinc-400">{r.rowIndex}</td>
-                  <td className="px-3 py-1.5">{r.itemDisplayName}</td>
+                  <td className="px-3 py-1.5">
+                    {r.itemDisplayName}
+                    {note && (
+                      <span className="ml-2 rounded-full border border-amber-500/60 px-1.5 text-[10px] text-amber-700 dark:text-amber-300 whitespace-nowrap">
+                        {note}
+                      </span>
+                    )}
+                  </td>
                   <td className="px-3 py-1.5 text-right tabular-nums">
                     {r.quantity}
                   </td>
@@ -419,7 +483,10 @@ function PreviewView({
         </table>
         {rows.length > 200 && (
           <div className="px-3 py-2 text-xs text-zinc-500 border-t border-zinc-200 dark:border-zinc-800">
-            Showing first 200 of {rows.length}. All rows will be imported.
+            Showing first 200 of {rows.length}.{" "}
+            {held > 0 && !includeRepeats
+              ? `The ${toImport} that are not already in your history will be imported.`
+              : "All rows will be imported."}
           </div>
         )}
       </div>

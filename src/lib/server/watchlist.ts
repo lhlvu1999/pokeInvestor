@@ -25,6 +25,7 @@ import { ASK_CURRENCY, ASK_MAX_AGE_DAYS } from "@/lib/calc/watch_ask";
 import type { ActionResult } from "./items";
 import { writeCheckedPrice } from "./price_write";
 import { findTrackedDuplicate, refreshWatchAsks } from "./watch_asks";
+import { findCatalogDuplicate, findSealedProduct } from "./watch_catalog";
 
 const SIGNAL_WINDOW_DAYS = 30;
 
@@ -44,6 +45,11 @@ const addSchema = z.object({
   snkrdunk: z
     .object({ ref: z.string().trim(), grade: z.string().trim() })
     .optional(),
+  /**
+   * Follow a sealed product from the catalogue (its TCGplayer market price, kept daily).
+   * The target is then in US dollars. Not combined with `snkrdunk`.
+   */
+  catalogProductId: z.number().int().positive().optional(),
 });
 
 export type AddWatchlistInput = z.input<typeof addSchema>;
@@ -59,6 +65,25 @@ export type WatchlistRow = {
   bearish: number;
   neutral: number;
   lastMentionedAt: Date | null;
+  /**
+   * For an entry that follows a sealed product in the catalogue: the product and its
+   * latest TCGplayer prices (US dollars), kept daily by the catalogue sync. Null when
+   * the entry follows no product, or the product has no price.
+   */
+  catalog: CatalogWatch | null;
+};
+
+export type CatalogWatch = {
+  productId: number;
+  name: string;
+  setName: string;
+  imageUrl: string | null;
+  /** TCGplayer's market price and lowest listing, in US cents, and the day they are for. */
+  marketCents: number | null;
+  lowCents: number | null;
+  day: Date | null;
+  /** The market price about 30 days before `day`, when the catalogue goes back that far. */
+  marketCents30dAgo: number | null;
 };
 
 function nullable(s: string | undefined): string | null {
@@ -95,10 +120,26 @@ export async function addWatchlistItem(
     }
   }
 
-  // SNKRDUNK prices are in US dollars, so a tracked entry's target is too.
-  const currency = tracked
-    ? ASK_CURRENCY
-    : parsed.data.currency.toUpperCase();
+  const catalogId = parsed.data.catalogProductId ?? null;
+  if (catalogId != null) {
+    if (tracked) {
+      return {
+        ok: false,
+        error: "An entry follows one price: SNKRDUNK or the catalogue, not both.",
+      };
+    }
+    if (!(await findSealedProduct(catalogId))) {
+      return { ok: false, error: "That is not a sealed product in the catalogue." };
+    }
+    const dup = await findCatalogDuplicate(catalogId, null);
+    if (dup) return { ok: false, error: `Already watching this product: "${dup}".` };
+  }
+
+  // SNKRDUNK and TCGplayer prices are in US dollars, so such an entry's target is too.
+  const currency =
+    tracked || catalogId != null
+      ? ASK_CURRENCY
+      : parsed.data.currency.toUpperCase();
   if (!isSupportedCurrency(currency)) {
     return { ok: false, error: `Unsupported currency: ${currency}` };
   }
@@ -129,6 +170,7 @@ export async function addWatchlistItem(
       stageAlert: parsed.data.stageAlert === true,
       snkrdunkId,
       snkrdunkGrade,
+      catalogProductId: catalogId,
     })
     .returning();
 
@@ -284,6 +326,14 @@ export async function listWatchlist(): Promise<WatchlistRow[]> {
       ask_hold_first_seen_at: Date | null;
       ask_checked_at: Date | null;
       ask_message: string | null;
+      catalog_product_id: string | null;
+      cat_name: string | null;
+      cat_set: string | null;
+      cat_image: string | null;
+      cat_market: number | null;
+      cat_low: number | null;
+      cat_day: string | null;
+      cat_market_30: number | null;
       linked_item_name: string | null;
       bullish: string;
       bearish: string;
@@ -322,6 +372,11 @@ export async function listWatchlist(): Promise<WatchlistRow[]> {
       w.snkrdunk_id, w.snkrdunk_grade, w.snkrdunk_title,
       w.ask_cents, w.ask_currency, w.ask_at, w.ask_low_cents, w.ask_low_at,
       w.ask_hold_cents, w.ask_hold_first_seen_at, w.ask_checked_at, w.ask_message,
+      w.catalog_product_id::text AS catalog_product_id,
+      cat.name AS cat_name, cs.name AS cat_set, cat.image_url AS cat_image,
+      lp.market_cents AS cat_market, lp.low_cents AS cat_low,
+      to_char(lp.day, 'YYYY-MM-DD') AS cat_day,
+      bp.market_cents AS cat_market_30,
       it.name AS linked_item_name,
       COALESCE(a.bullish, 0)::text AS bullish,
       COALESCE(a.bearish, 0)::text AS bearish,
@@ -329,6 +384,21 @@ export async function listWatchlist(): Promise<WatchlistRow[]> {
       a.last_mentioned_at
     FROM watchlist_items w
     LEFT JOIN items it ON it.id = w.item_id
+    LEFT JOIN catalog_products cat ON cat.product_id = w.catalog_product_id
+    LEFT JOIN catalog_sets cs ON cs.group_id = cat.group_id
+    LEFT JOIN LATERAL (
+      SELECT p.market_cents, p.low_cents, p.day
+        FROM catalog_prices p
+       WHERE p.product_id = w.catalog_product_id AND p.market_cents > 0
+       ORDER BY p.day DESC LIMIT 1
+    ) lp ON true
+    LEFT JOIN LATERAL (
+      SELECT p.market_cents
+        FROM catalog_prices p
+       WHERE p.product_id = w.catalog_product_id AND p.market_cents > 0
+         AND lp.day IS NOT NULL AND p.day <= lp.day - interval '30 days'
+       ORDER BY p.day DESC LIMIT 1
+    ) bp ON true
     LEFT JOIN mention_agg a ON a.watchlist_id = w.id
     WHERE w.hit_at IS NULL
     ORDER BY w.added_at DESC
@@ -365,12 +435,26 @@ export async function listWatchlist(): Promise<WatchlistRow[]> {
         : null,
       askCheckedAt: r.ask_checked_at ? new Date(r.ask_checked_at) : null,
       askMessage: r.ask_message,
+      catalogProductId: r.catalog_product_id ? Number(r.catalog_product_id) : null,
     },
     linkedItemName: r.linked_item_name,
     bullish: Number(r.bullish),
     bearish: Number(r.bearish),
     neutral: Number(r.neutral),
     lastMentionedAt: r.last_mentioned_at ? new Date(r.last_mentioned_at) : null,
+    catalog: r.catalog_product_id
+      ? {
+          productId: Number(r.catalog_product_id),
+          name: r.cat_name ?? "(unknown product)",
+          setName: r.cat_set ?? "",
+          imageUrl: r.cat_image,
+          marketCents: r.cat_market,
+          lowCents: r.cat_low,
+          // A calendar day: read as midnight UTC so it shows as the same date everywhere.
+          day: r.cat_day ? new Date(`${r.cat_day}T00:00:00Z`) : null,
+          marketCents30dAgo: r.cat_market_30,
+        }
+      : null,
   }));
 }
 

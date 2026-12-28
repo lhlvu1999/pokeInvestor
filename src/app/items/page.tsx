@@ -1,7 +1,10 @@
 export const dynamic = "force-dynamic";
 
 import { ButtonLink, EmptyState } from "@/components/ui";
+import { positionsByItem } from "@/lib/calc/range_now";
 import { getDashboardData } from "@/lib/server/portfolio";
+import { getRangesNow } from "@/lib/server/range_now";
+import { safe } from "@/lib/server/safe";
 import { listPriceRefreshTargets } from "@/lib/server/prices";
 import { pendingHoldSummary } from "@/lib/server/price_holds";
 import { getDisplayCurrency } from "@/lib/server/settings";
@@ -13,7 +16,32 @@ export default async function ItemsPage() {
   const { items, converted } = await getDashboardData(displayCurrency);
   // Held items only — no point spending eBay quota on fully-sold positions.
   const refreshTargets = await listPriceRefreshTargets(true);
-  const held = await pendingHoldSummary().catch(() => ({ count: 0, names: [] as string[] }));
+  const held = await pendingHoldSummary().catch(() => ({
+    count: 0,
+    names: [] as string[],
+  }));
+  const now = new Date();
+  // Where each held item's price stands in its last 90 days, for the items linked to the catalogue.
+  // Optional: if it fails the column just stays empty.
+  const positions = await safe(
+    "items price ranges",
+    async () => {
+      const links = items
+        .filter(({ valuation }) => valuation.quantity > 0)
+        .map(({ item }) => ({
+          itemId: item.id,
+          productId:
+            item.catalogProductId != null
+              ? Number(item.catalogProductId)
+              : null,
+        }));
+      const ranges = await getRangesNow(
+        links.flatMap((l) => (l.productId != null ? [l.productId] : [])),
+      );
+      return positionsByItem(links, ranges, now);
+    },
+    {} as Record<string, number>,
+  );
 
   return (
     <div className="flex flex-col gap-6">
@@ -35,6 +63,9 @@ export default async function ItemsPage() {
           </ButtonLink>
           <ButtonLink href="/items/snkrdunk" variant="secondary">
             Link slabs to SNKRDUNK
+          </ButtonLink>
+          <ButtonLink href="/items/psa-certs" variant="secondary">
+            Check slabs against PSA
           </ButtonLink>
           {held.count > 0 && (
             <ButtonLink href="/items/held-prices" variant="secondary">
@@ -64,6 +95,8 @@ export default async function ItemsPage() {
           items={items}
           converted={converted}
           displayCurrency={displayCurrency}
+          nowMs={now.getTime()}
+          positions={positions}
         />
       )}
     </div>

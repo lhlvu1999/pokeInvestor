@@ -1,15 +1,20 @@
 export const dynamic = "force-dynamic";
 
-import { asc, desc } from "drizzle-orm";
+import Link from "next/link";
+import { asc, desc, isNotNull } from "drizzle-orm";
 import { db } from "@/db/client";
 import { items, marketPrices, transactions } from "@/db/schema";
 import { ButtonLink, Card, EmptyState } from "@/components/ui";
 import { NewTransactionForm } from "./NewTransactionForm";
 import { loadItemSetNames } from "@/lib/server/catalog_item_sets";
+import { getCostMethod } from "@/lib/server/settings";
 import { DEFAULT_TRANSACTION_CURRENCY } from "@/lib/currency";
-import { computeHoldings } from "@/lib/calc/holdings";
+import { computeHoldings, openLots } from "@/lib/calc/holdings";
 import { lastBuyPerUnit } from "@/lib/calc/entry_hints";
 import { isExitReason } from "@/lib/calc/exit_reason";
+import { positionsByItem } from "@/lib/calc/range_now";
+import { getRangesNow } from "@/lib/server/range_now";
+import { safe } from "@/lib/server/safe";
 
 export default async function NewTransactionPage({
   searchParams,
@@ -37,11 +42,26 @@ export default async function NewTransactionPage({
     list.push(r);
     txByItem.set(r.itemId, list);
   }
+  const costMethod = await getCostMethod();
   const itemHeld: Record<string, number> = {};
   const itemLastBuy: Record<string, number> = {};
+  // What each held item's units cost, oldest first: a sale is tried against it.
+  const itemLots: Record<
+    string,
+    { qty: number; cost: number; lotId: string | null }[]
+  > = {};
+  // When each held item was last touched (ms): a sale dated earlier than that draws on
+  // different units, so the form cannot preview its profit from today's inventory.
+  const itemLastTxAt: Record<string, number> = {};
   for (const [itemId, list] of txByItem) {
     try {
-      itemHeld[itemId] = computeHoldings(list).quantity;
+      itemHeld[itemId] = computeHoldings(list, costMethod).quantity;
+      if (itemHeld[itemId] > 0) {
+        itemLots[itemId] = openLots(list, costMethod);
+        itemLastTxAt[itemId] = Math.max(
+          ...list.map((t) => t.occurredAt.getTime()),
+        );
+      }
     } catch {
       itemHeld[itemId] = 0;
     }
@@ -67,6 +87,22 @@ export default async function NewTransactionPage({
   }
 
   const itemSet = await loadItemSetNames();
+  // Where each catalogue-linked item's price stands in its last 90 days, to say beside the price
+  // you are typing. Optional: a failure just leaves the line out.
+  const itemRange = await safe(
+    "item price ranges",
+    async () => {
+      const links = await db
+        .select({ itemId: items.id, productId: items.catalogProductId })
+        .from(items)
+        .where(isNotNull(items.catalogProductId));
+      const ranges = await getRangesNow(
+        links.flatMap((l) => (l.productId != null ? [l.productId] : [])),
+      );
+      return positionsByItem(links, ranges, new Date());
+    },
+    {} as Record<string, number>,
+  );
 
   return (
     <div className="flex flex-col gap-6 max-w-xl">
@@ -94,7 +130,11 @@ export default async function NewTransactionPage({
             itemHeld={itemHeld}
             itemMarket={itemMarket}
             itemLastBuy={itemLastBuy}
+            itemLots={itemLots}
+            itemLastTxAt={itemLastTxAt}
+            costMethod={costMethod}
             itemSet={itemSet}
+            itemRange={itemRange}
             defaultItemId={sp.itemId ?? null}
             defaultType={defaultType}
             defaultExit={defaultExit}
@@ -105,6 +145,18 @@ export default async function NewTransactionPage({
             including shipping/fees for buys, or net of fees for sells.
           </p>
         </Card>
+      )}
+      {allItems.length > 0 && !sp.itemId && defaultType === "buy" && (
+        <p className="text-sm text-zinc-500">
+          Paid one price for several products?{" "}
+          <Link
+            href="/transactions/bundle"
+            className="underline hover:no-underline text-zinc-700 dark:text-zinc-300"
+          >
+            Split a bundle across them
+          </Link>
+          .
+        </p>
       )}
     </div>
   );
