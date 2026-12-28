@@ -666,6 +666,8 @@ of your holdings, and a plan page for your own target mix and notes. Prices and 
 - **Rate limits.** CoinGecko without a key allows about 5 calls a minute, shared per internet address. A free
   Demo key allows about 100 a minute: create one at coingecko.com/en/api and set `COINGECKO_API_KEY`
   (in `.env`, and in Vercel's environment variables when deployed). Restart the app after setting it.
+- **Reading a price chart.** Point at the line, or press and slide a finger along it on a phone, to see the price at that
+  moment and how much the coin has moved from then to its latest price.
 - **Saved daily prices.** A year of daily prices per coin is kept in the database (`crypto_price_history`), so
   charts and analysis open without asking CoinGecko every time. Saved prices count as fresh for 3 hours; after
   that they are refreshed, a few coins a minute at most. If CoinGecko is rate-limiting, the saved prices are shown

@@ -53,12 +53,12 @@ function ResultRow({ name, label, b }: { name: string; label: string; b: Backtes
         {b.cashLeft > 0.005 && <div className="text-xs text-zinc-500">{money(b.cashLeft)} still cash</div>}
       </td>
       <td className={`px-4 py-3 text-right tabular-nums ${tone(b.profit)}`}>{signed(Math.round(b.profit * 100))}</td>
-      <td className={`px-4 py-3 text-right tabular-nums ${tone(b.returnPct)}`}>
+      <td className={`px-4 py-3 text-right tabular-nums ${tone(b.returnPct * 100)}`}>
         {pct(b.returnPct)}
         {b.annualized != null && <div className="text-xs text-zinc-500">{pct(b.annualized)} a year</div>}
       </td>
       <td className="px-4 py-3 text-right tabular-nums">
-        <span className={tone(b.lowest.pct)}>{pct(b.lowest.pct)}</span>
+        <span className={tone(b.lowest.pct * 100)}>{pct(b.lowest.pct)}</span>
         <div className="text-xs text-zinc-500">{when(b.lowest.t)}</div>
       </td>
       <td className="px-4 py-3 text-right tabular-nums">
@@ -133,7 +133,7 @@ function OutcomeCard({ label, days, o, first, last }: { label: string; days: num
           <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2 text-sm">
             <div>
               <dt className="text-xs text-zinc-500">Typical result</dt>
-              <dd className={`tabular-nums font-medium ${tone(o.median)}`}>{pct(o.median)}</dd>
+              <dd className={`tabular-nums font-medium ${tone(o.median * 100)}`}>{pct(o.median)}</dd>
             </div>
             <div>
               <dt className="text-xs text-zinc-500">Middle 80% of results</dt>
@@ -143,11 +143,11 @@ function OutcomeCard({ label, days, o, first, last }: { label: string; days: num
             </div>
             <div>
               <dt className="text-xs text-zinc-500">Best, from {month(o.best.startT)}</dt>
-              <dd className={`tabular-nums ${tone(o.best.pct)}`}>{pct(o.best.pct)}</dd>
+              <dd className={`tabular-nums ${tone(o.best.pct * 100)}`}>{pct(o.best.pct)}</dd>
             </div>
             <div>
               <dt className="text-xs text-zinc-500">Worst, from {month(o.worst.startT)}</dt>
-              <dd className={`tabular-nums ${tone(o.worst.pct)}`}>{pct(o.worst.pct)}</dd>
+              <dd className={`tabular-nums ${tone(o.worst.pct * 100)}`}>{pct(o.worst.pct)}</dd>
             </div>
             <div>
               <dt className="text-xs text-zinc-500">Ended in a loss</dt>
@@ -194,11 +194,11 @@ function Robustness({ s }: { s: Sensitivity }) {
                 {pct(r.p10)} to {pct(r.p90)}
                 <div className="text-xs text-zinc-500">median {pct(r.median)}</div>
               </td>
-              <td className={`px-4 py-3 text-right tabular-nums ${tone(r.best.pct)}`}>
+              <td className={`px-4 py-3 text-right tabular-nums ${tone(r.best.pct * 100)}`}>
                 {pct(r.best.pct)}
                 <div className="text-xs text-zinc-500">{month(r.best.startT)}</div>
               </td>
-              <td className={`px-4 py-3 text-right tabular-nums ${tone(r.worst.pct)}`}>
+              <td className={`px-4 py-3 text-right tabular-nums ${tone(r.worst.pct * 100)}`}>
                 {pct(r.worst.pct)}
                 <div className="text-xs text-zinc-500">{month(r.worst.startT)}</div>
               </td>

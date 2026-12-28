@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildChart, buildPairChart, downsample, isRangeDays, nearestIndex, sparklinePath } from "./crypto_chart";
+import { buildChart, buildPairChart, changeSince, downsample, isRangeDays, nearestIndex, sparklinePath } from "./crypto_chart";
 
 const pts = (...prices: number[]) => prices.map((price, i) => ({ t: i * 1000, price }));
 
@@ -66,6 +66,13 @@ describe("helpers", () => {
   it("finds the nearest point to a hover position", () => {
     expect(nearestIndex([0, 50, 100], 60)).toBe(1);
     expect(nearestIndex([0, 50, 100], 90)).toBe(2);
+  });
+
+  it("measures the latest price against an earlier point", () => {
+    const now = { t: 9, price: 100 };
+    expect(changeSince({ t: 1, price: 80 }, now)).toBeCloseTo(0.25);
+    expect(changeSince({ t: 2, price: 200 }, now)).toBeCloseTo(-0.5);
+    expect(changeSince(now, now)).toBe(0);
   });
 
   it("builds a sparkline path, or none for too little data", () => {

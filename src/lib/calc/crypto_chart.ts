@@ -141,6 +141,9 @@ export function downsample<T>(items: ReadonlyArray<T>, max: number): T[] {
   return out;
 }
 
+/** How far the latest price is from a point's: 0.25 means a coin bought at that point is up 25% now. */
+export const changeSince = (point: ChartPoint, last: ChartPoint): number => last.price / point.price - 1;
+
 export type PairPoint = { t: number; value: number; cost: number };
 
 export type PairChart = {
