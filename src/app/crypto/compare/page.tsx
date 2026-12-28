@@ -7,11 +7,16 @@ import { isCoinId } from "@/lib/calc/coingecko";
 import { formatUsdPrice } from "@/lib/calc/crypto";
 import { correlationWords, leaders, MAX_COMPARE, MIN_COMPARE, parseCompareIds } from "@/lib/calc/crypto_compare";
 import { CoinGeckoError, fetchCoinsByIds } from "@/lib/coingecko";
+import { assistantAvailable } from "@/lib/server/assistant";
+import { compareFacts } from "@/lib/server/assistant_facts";
+import { rememberShown } from "@/lib/server/assistant_shown";
 import { getCryptoOverview } from "@/lib/server/crypto";
 import { loadCompare, type CompareCoin } from "@/lib/server/crypto_compare";
+import { AskClaude } from "../AskClaude";
 import { CompareChart } from "../CompareChart";
 import { CompareControls } from "../CompareControls";
 import { COMPARE_COLORS } from "../compareColors";
+import { DescribeIt } from "../DescribeIt";
 import { compactUsd, pct, tone } from "../format";
 
 const SUGGESTED = [
@@ -99,6 +104,7 @@ function Shell({ children }: { children: ReactNode }) {
           are facts to read, not a rating or advice.
         </p>
       </div>
+      {assistantAvailable() && <DescribeIt page="compare" label="Describe what to compare" placeholder="My three biggest coins, or: Bitcoin against the main rivals of Ethereum" />}
       {children}
     </div>
   );
@@ -162,6 +168,9 @@ export default async function CryptoComparePage({ searchParams }: { searchParams
   }
 
   const { coins, matrix } = r;
+  const ai = assistantAvailable();
+  const settings = new URLSearchParams({ coins: ids.join(",") }).toString();
+  if (ai) rememberShown("compare", settings, compareFacts(r));
   const chartLines = coins.flatMap((c) => (c.series ? [{ id: c.detail.id, symbol: c.detail.symbol, name: c.detail.name, points: c.series }] : []));
 
   return (
@@ -187,6 +196,15 @@ export default async function CryptoComparePage({ searchParams }: { searchParams
           <p className="text-sm text-zinc-500">The price history could not be loaded for enough of these coins to draw the chart.</p>
         )}
       </Card>
+
+      {ai && (
+        <AskClaude
+          key={settings}
+          page="compare"
+          query={settings}
+          suggestions={["Sum up the main differences", "Which has been steadier?", "What does moving together mean here?", "How do these relate to what I hold?"]}
+        />
+      )}
 
       <Card className="overflow-x-auto">
         <table className="w-full text-sm">
