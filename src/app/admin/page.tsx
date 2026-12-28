@@ -1,4 +1,6 @@
 export const dynamic = "force-dynamic";
+// A pipeline job started from here can run for minutes; allow the longest a Vercel function may.
+export const maxDuration = 300;
 
 import { ButtonLink, Card } from "@/components/ui";
 import {
@@ -11,6 +13,8 @@ import { AutoTagSection } from "./AutoTagSection";
 import { BulkFloorSection } from "./BulkFloorSection";
 import { WipeSection } from "./WipeSection";
 import { SyncSchemaSection } from "./SyncSchemaSection";
+import { PipelineSection } from "./PipelineSection";
+import { PIPELINE_PHASES, readPipelineConfig } from "@/lib/calc/pipeline_run";
 
 type SectionData = {
   ok: true;
@@ -44,6 +48,7 @@ async function safeLoad(): Promise<SectionData | SectionError> {
 
 export default async function AdminPage() {
   const loaded = await safeLoad();
+  const pipeline = readPipelineConfig(process.env);
 
   return (
     <div className="flex flex-col gap-6 max-w-3xl">
@@ -61,11 +66,29 @@ export default async function AdminPage() {
       </Card>
 
       <Card className="p-5">
+        <h2 className="font-medium mb-1">Pipeline jobs</h2>
+        <p className="text-sm text-zinc-600 dark:text-zinc-300 mb-3">
+          Start a job of the Python pipeline from here instead of waiting for
+          its schedule. Each runs to the end before it reports back.
+        </p>
+        <PipelineSection
+          phases={PIPELINE_PHASES}
+          state={
+            pipeline.mode === "on"
+              ? null
+              : pipeline.mode === "broken"
+                ? { kind: "broken", reason: pipeline.reason }
+                : { kind: "off" }
+          }
+        />
+      </Card>
+
+      <Card className="p-5">
         <h2 className="font-medium mb-3">YouTube insight prompts</h2>
         <p className="text-sm text-zinc-600 dark:text-zinc-300 mb-3">
-          Edit the LLM prompt the Python pipeline uses to extract insights
-          from transcripts. Saving creates a new version and switches the
-          pipeline to it on its next run.
+          Edit the LLM prompt the Python pipeline uses to extract insights from
+          transcripts. Saving creates a new version and switches the pipeline to
+          it on its next run.
         </p>
         <ButtonLink href="/admin/prompts" variant="secondary">
           Manage prompts
@@ -75,9 +98,9 @@ export default async function AdminPage() {
       <Card className="p-5">
         <h2 className="font-medium mb-3">Unmatched mentions</h2>
         <p className="text-sm text-zinc-600 dark:text-zinc-300 mb-3">
-          Card / product mentions the matcher couldn&apos;t link to an
-          existing item. Resolve them to surface insights against the right
-          item on its detail page.
+          Card / product mentions the matcher couldn&apos;t link to an existing
+          item. Resolve them to surface insights against the right item on its
+          detail page.
         </p>
         <ButtonLink href="/admin/mentions" variant="secondary">
           Review unmatched
