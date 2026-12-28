@@ -33,6 +33,14 @@ async function dbColumns(sql: Sql, table: string): Promise<string[]> {
   return rows.map((r) => r.column_name);
 }
 
+/** The backup's tables this database really has: an optional one may not be there before a schema sync. */
+async function presentTables(): Promise<BackupTable[]> {
+  const rows = await pgClient<{ table_name: string }[]>`
+    SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'`;
+  const have = new Set(rows.map((r) => r.table_name));
+  return BACKUP_TABLES.filter((t) => !t.optional || have.has(t.name));
+}
+
 /** Remember that a backup was made at `now`: what the dashboard's "last backup" reads. */
 export async function markBackupDone(now: Date): Promise<void> {
   await pgClient`
@@ -53,8 +61,9 @@ export async function exportBackup(
   // are being read one by one could land in the file without its item, and that file
   // would then fail its foreign key when restored.
   const tables: Record<string, Row[]> = {};
+  const present = await presentTables();
   await pgClient.begin("isolation level repeatable read read only", async (tx) => {
-    for (const t of BACKUP_TABLES) {
+    for (const t of present) {
       const where =
         t.name === "app_settings"
           ? `WHERE key NOT IN (${EXCLUDED_SETTING_KEYS.map((k) => `'${k}'`).join(", ")})`
@@ -87,8 +96,14 @@ export async function getLastBackupAt(): Promise<Date | null> {
 /** What restoring this file would do, table by table. Changes nothing. */
 export async function previewBackup(backup: Backup): Promise<TableSummary[]> {
   const out: TableSummary[] = [];
+  const present = new Set((await presentTables()).map((t) => t.name));
   for (const t of BACKUP_TABLES) {
     const rows = backup.tables[t.name] ?? [];
+    if (!present.has(t.name)) {
+      // The file has data this database has nowhere to put: refuse, never drop it silently.
+      if (rows.length > 0) throw new Error(`This backup has "${t.label}", but this database has no place for it yet. Run Sync schema (Admin) first.`);
+      continue;
+    }
     const [{ n }] = await pgClient.unsafe<{ n: string }[]>(
       `SELECT count(*)::text AS n FROM ${q(t.name)}`,
     );

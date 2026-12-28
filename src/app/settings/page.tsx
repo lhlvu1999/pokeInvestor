@@ -64,7 +64,7 @@ export default async function SettingsPage() {
         <div className="flex flex-wrap items-center gap-3">
           <a
             href="/api/export/backup"
-            className="inline-flex items-center justify-center rounded-md px-4 h-9 text-sm font-medium bg-zinc-900 text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900"
+            className="inline-flex items-center justify-center rounded-md px-4 h-9 text-sm font-medium bg-zinc-900 text-white hover:bg-zinc-800 dark:bg-accent dark:text-zinc-950"
           >
             Download backup
           </a>

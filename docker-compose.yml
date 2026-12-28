@@ -4,7 +4,9 @@ services:
     container_name: poke-investor-db
     restart: unless-stopped
     ports:
-      - "5432:5432"
+      # This computer only. Without the address the database, with its simple default password,
+      # would answer anyone on your Wi-Fi. Containers here still reach it (host.docker.internal).
+      - "127.0.0.1:5432:5432"
     environment:
       POSTGRES_USER: poke
       POSTGRES_PASSWORD: poke

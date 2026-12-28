@@ -6,6 +6,7 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
+    "wifi": "tsx --env-file=.env scripts/serve-wifi.ts",
     "lint": "eslint",
     "test": "vitest run",
     "test:watch": "vitest",

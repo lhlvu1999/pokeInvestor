@@ -38,8 +38,11 @@ export function StatCard({
       <div className="text-[11px] uppercase tracking-wider text-zinc-500 font-medium">
         {label}
       </div>
-      <div className="mt-1.5 text-2xl font-semibold tabular-nums leading-none tracking-tight">
-        {children}
+      {/* The figure shrinks with its card, so ₫1,562,300,124 is never cut off or wrapped. */}
+      <div className="@container mt-1.5">
+        <div className="whitespace-nowrap text-[clamp(1rem,12cqi,1.5rem)] font-semibold tabular-nums leading-none tracking-tight">
+          {children}
+        </div>
       </div>
       {hint && (
         <div className="text-[11px] text-zinc-500 mt-1.5">{hint}</div>
@@ -90,7 +93,7 @@ const buttonBase =
 
 const buttonVariants = {
   primary:
-    "bg-zinc-900 text-white shadow-sm hover:bg-zinc-800 focus-visible:ring-zinc-900 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200 dark:focus-visible:ring-zinc-100",
+    "bg-zinc-900 text-white shadow-sm hover:bg-zinc-800 focus-visible:ring-zinc-900 dark:bg-accent dark:text-zinc-950 dark:hover:brightness-110 dark:focus-visible:ring-accent",
   secondary:
     "border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 hover:bg-zinc-50 dark:hover:bg-zinc-800 focus-visible:ring-zinc-400 shadow-card",
   ghost:
@@ -168,7 +171,7 @@ export function Field({
 }
 
 const inputBase =
-  "h-10 px-3 rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-sm transition-colors duration-150 placeholder:text-zinc-400 dark:placeholder:text-zinc-600 hover:border-zinc-400 dark:hover:border-zinc-600 focus:outline-none focus:border-zinc-900 focus:ring-2 focus:ring-zinc-900/10 dark:focus:border-zinc-100 dark:focus:ring-zinc-100/10 disabled:opacity-60 disabled:cursor-not-allowed";
+  "h-10 px-3 rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-sm transition-colors duration-150 placeholder:text-zinc-400 dark:placeholder:text-zinc-600 hover:border-zinc-400 dark:hover:border-zinc-600 focus:outline-none focus:border-accent focus:ring-2 focus:ring-accent/20 dark:focus:border-accent dark:focus:ring-accent/25 disabled:opacity-60 disabled:cursor-not-allowed";
 
 export function TextInput(props: ComponentProps<"input">) {
   return <input {...props} className={`${inputBase} ${props.className ?? ""}`} />;
@@ -187,7 +190,7 @@ export function Textarea(props: ComponentProps<"textarea">) {
   return (
     <textarea
       {...props}
-      className={`px-3 py-2 rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-sm transition-colors duration-150 placeholder:text-zinc-400 dark:placeholder:text-zinc-600 hover:border-zinc-400 dark:hover:border-zinc-600 focus:outline-none focus:border-zinc-900 focus:ring-2 focus:ring-zinc-900/10 dark:focus:border-zinc-100 dark:focus:ring-zinc-100/10 resize-y leading-relaxed ${props.className ?? ""}`}
+      className={`px-3 py-2 rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-sm transition-colors duration-150 placeholder:text-zinc-400 dark:placeholder:text-zinc-600 hover:border-zinc-400 dark:hover:border-zinc-600 focus:outline-none focus:border-accent focus:ring-2 focus:ring-accent/20 dark:focus:border-accent dark:focus:ring-accent/25 resize-y leading-relaxed ${props.className ?? ""}`}
     />
   );
 }

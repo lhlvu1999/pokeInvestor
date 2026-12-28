@@ -57,7 +57,7 @@ export default async function LoginPage({
           <button
             type="submit"
             disabled={cfg.mode === "broken"}
-            className="h-10 rounded-md text-sm font-medium bg-zinc-900 text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900 disabled:opacity-50"
+            className="h-10 rounded-md text-sm font-medium bg-zinc-900 text-white hover:bg-zinc-800 dark:bg-accent dark:text-zinc-950 disabled:opacity-50"
           >
             Sign in
           </button>

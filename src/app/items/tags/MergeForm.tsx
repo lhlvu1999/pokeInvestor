@@ -98,7 +98,7 @@ export function MergeForm({
           type="button"
           onClick={apply}
           disabled={pending || (chosen.size === 0 && !alsoOthers)}
-          className="h-9 rounded-md px-4 text-sm font-medium bg-zinc-900 text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900 disabled:opacity-50"
+          className="h-9 rounded-md px-4 text-sm font-medium bg-zinc-900 text-white hover:bg-zinc-800 dark:bg-accent dark:text-zinc-950 disabled:opacity-50"
         >
           {pending ? "Applying…" : "Apply"}
         </button>

@@ -61,7 +61,7 @@ export default async function VsMarketPage({
     <div className="flex flex-col gap-5">
       <div>
         <h1 className="text-2xl font-semibold tracking-tight">
-          Your stock vs the market
+          Against the market
         </h1>
         <p className="text-xs text-zinc-500 mt-1 max-w-prose leading-relaxed">
           How much of your result is you, and how much is the market. Every buy
@@ -84,7 +84,7 @@ export default async function VsMarketPage({
               aria-current={m === mode ? "true" : undefined}
               className={`rounded-full border px-3 py-1 text-xs ${
                 m === mode
-                  ? "border-zinc-900 bg-zinc-900 text-white dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-900"
+                  ? "border-zinc-900 bg-zinc-900 text-white dark:border-accent dark:bg-accent dark:text-zinc-950"
                   : "border-zinc-300 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800"
               }`}
             >
@@ -137,7 +137,7 @@ export default async function VsMarketPage({
         so it is a yardstick for how the market moved, not a strategy you could
         have bought. See{" "}
         <Link href="/catalog/insights" className="underline hover:no-underline">
-          Set insights
+          Set trends
         </Link>{" "}
         for how the index is built.
       </p>

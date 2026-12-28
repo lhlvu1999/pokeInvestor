@@ -176,6 +176,9 @@ function getCompactFormatter(code: string): Intl.NumberFormat {
       style: "currency",
       currency: code,
       notation: "compact",
+      // Both limits stated: with only a maximum, Node prints "$15.0K" for a two-decimal
+      // currency while browsers print "$15K", which breaks hydration of server-drawn labels.
+      minimumFractionDigits: 0,
       maximumFractionDigits: 1,
     });
     compactFormatterCache.set(code, f);
@@ -197,8 +200,9 @@ export function formatAmount(minor: number, currency: string): string {
 /**
  * Compact currency format for tight UI spaces (chart axis labels, etc).
  *   formatCompactAmount(2_940_000, "VND") → "₫2.9M"
- *   formatCompactAmount(109_410_000, "VND") → "₫109M"
- *   formatCompactAmount(1_850, "USD") → "$18.50"  (small values stay verbose)
+ *   formatCompactAmount(109_410_000, "VND") → "₫109.4M"
+ *   formatCompactAmount(1_850, "USD") → "$18.5"
+ *   formatCompactAmount(1_500_000, "USD") → "$15K"  (no trailing ".0")
  */
 export function formatCompactAmount(minor: number, currency: string): string {
   const meta = getCurrencyMeta(currency);

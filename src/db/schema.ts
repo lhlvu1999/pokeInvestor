@@ -1040,3 +1040,137 @@ export type YoutubeTranscriptStatus =
 export type MentionSentiment = (typeof mentionSentimentEnum.enumValues)[number];
 export type YoutubeBackfillMode =
   (typeof youtubeBackfillModeEnum.enumValues)[number];
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Crypto (holdings and a price watchlist, kept apart from the card tables)
+//
+// Everything is in US dollars: CoinGecko quotes `usd`, and a coin's price can be
+// well under a cent, so a coin's price is a float of dollars, while what you paid
+// or received is whole US cents like the rest of the app. Quantities are floats
+// (a coin is divisible to 8+ places; display rounds).
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** One coin you hold or watch. `id` is its CoinGecko id (e.g. "bitcoin"). */
+export const cryptoAssets = pgTable("crypto_assets", {
+  id: text("id").primaryKey(),
+  symbol: text("symbol").notNull(),
+  name: text("name").notNull(),
+  /** Latest price in US dollars, with when it was read. Null until first refresh. */
+  priceUsd: doublePrecision("price_usd"),
+  priceAt: timestamp("price_at", { withTimezone: true }),
+  /** CoinGecko's 24h change, in percent. */
+  change24hPct: doublePrecision("change_24h_pct"),
+  addedAt: timestamp("added_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+export const cryptoTransactions = pgTable(
+  "crypto_transactions",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    assetId: text("asset_id")
+      .notNull()
+      .references(() => cryptoAssets.id, { onDelete: "cascade" }),
+    type: transactionTypeEnum("type").notNull(),
+    /** Coins bought or sold; always positive. */
+    quantity: doublePrecision("quantity").notNull(),
+    /** What you paid (buy, fees included) or received (sell, net of fees), in US cents. */
+    totalCents: bigint("total_cents", { mode: "number" }).notNull(),
+    occurredOn: date("occurred_on").notNull(),
+    note: text("note"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (t) => [index("crypto_transactions_asset_idx").on(t.assetId, t.occurredOn)],
+);
+
+/** "Tell me when this coin is at or below / at or above this price." */
+export const cryptoWatches = pgTable(
+  "crypto_watches",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    assetId: text("asset_id")
+      .notNull()
+      .references(() => cryptoAssets.id, { onDelete: "cascade" }),
+    direction: text("direction").notNull(),
+    targetUsd: doublePrecision("target_usd").notNull(),
+    note: text("note"),
+    addedAt: timestamp("added_at", { withTimezone: true }).defaultNow().notNull(),
+    /** Set when the pipeline alerted; cleared when the price leaves the target zone. */
+    alertedAt: timestamp("alerted_at", { withTimezone: true }),
+  },
+  (t) => [index("crypto_watches_asset_idx").on(t.assetId)],
+);
+
+export type CryptoAsset = typeof cryptoAssets.$inferSelect;
+export type CryptoTransaction = typeof cryptoTransactions.$inferSelect;
+export type CryptoWatch = typeof cryptoWatches.$inferSelect;
+
+/**
+ * The mix you want, one row per coin: its target share of the portfolio, in percent (0 to 100).
+ * Your own numbers; the app only compares them with what you hold.
+ */
+export const cryptoTargets = pgTable("crypto_targets", {
+  assetId: text("asset_id")
+    .primaryKey()
+    .references(() => cryptoAssets.id, { onDelete: "cascade" }),
+  targetPct: doublePrecision("target_pct").notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+/** Your own note on a coin: why you hold or watch it, over what horizon, and when you will look again. */
+export const cryptoPlans = pgTable("crypto_plans", {
+  assetId: text("asset_id")
+    .primaryKey()
+    .references(() => cryptoAssets.id, { onDelete: "cascade" }),
+  /** "short", "mid" or "long". */
+  horizon: text("horizon").notNull(),
+  thesis: text("thesis").notNull().default(""),
+  /** What would make you change your mind, in your words. */
+  exitIf: text("exit_if").notNull().default(""),
+  reviewOn: date("review_on"),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+export type CryptoTarget = typeof cryptoTargets.$inferSelect;
+export type CryptoPlan = typeof cryptoPlans.$inferSelect;
+
+/**
+ * One saved price per coin and day (US dollars), so charts and analysis can be drawn without asking
+ * CoinGecko every time. Past days never change; today's row is replaced as fresher prices arrive.
+ * Deliberately not tied to `crypto_assets`: Bitcoin is saved for comparisons even if you never hold it.
+ */
+export const cryptoPriceHistory = pgTable(
+  "crypto_price_history",
+  {
+    coinId: text("coin_id").notNull(),
+    day: date("day").notNull(),
+    priceUsd: doublePrecision("price_usd").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.coinId, t.day] })],
+);
+
+/** When each coin's history was last read from CoinGecko, so we know when it is worth asking again. */
+export const cryptoHistoryMeta = pgTable("crypto_history_meta", {
+  coinId: text("coin_id").primaryKey(),
+  fetchedAt: timestamp("fetched_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+/**
+ * A coin's daily closes from its first day on Binance (US-dollar-pegged USDT pairs), kept for good
+ * so the simulator can look back years. Separate from `crypto_price_history`, which keeps only a year.
+ */
+export const cryptoLongHistory = pgTable(
+  "crypto_long_history",
+  {
+    coinId: text("coin_id").notNull(),
+    day: date("day").notNull(),
+    priceUsd: doublePrecision("price_usd").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.coinId, t.day] })],
+);
+
+export const cryptoLongMeta = pgTable("crypto_long_meta", {
+  coinId: text("coin_id").primaryKey(),
+  fetchedAt: timestamp("fetched_at", { withTimezone: true }).defaultNow().notNull(),
+});

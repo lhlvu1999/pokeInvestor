@@ -161,6 +161,11 @@ export function HistoryTable({ rows }: { rows: HistoryRow[] }) {
     () => searchParams.get("combine") !== "0",
   );
   const [open, setOpen] = useState<Set<string>>(() => new Set());
+  // The filters you reach for less often. Open from the start when the link you followed uses one.
+  const moreActive =
+    [itemFilter, fundingFilter, kindFilter].filter((f) => f !== "all").length +
+    (combine ? 0 : 1);
+  const [moreFilters, setMoreFilters] = useState(moreActive > 0);
 
   // Sync state → URL (debounced for search).
   useEffect(() => {
@@ -356,45 +361,6 @@ export function HistoryTable({ rows }: { rows: HistoryRow[] }) {
           <option value="sell">Sells only</option>
           <option value="exit">Gifted / lost / opened</option>
         </Select>
-        <Select
-          value={itemFilter}
-          onChange={(e) => setItemFilter(e.target.value)}
-          className="flex-1 min-w-[140px] sm:flex-none sm:max-w-[240px]"
-          aria-label="Item filter"
-        >
-          <option value="all">All items</option>
-          {itemOptions.map((it) => (
-            <option key={it.id} value={it.id}>
-              {it.name}
-            </option>
-          ))}
-        </Select>
-        <Select
-          value={fundingFilter}
-          onChange={(e) => setFundingFilter(e.target.value as FundingFilter)}
-          className="flex-1 min-w-[140px] sm:flex-none"
-          aria-label="Funding filter"
-          title="Whether a purchase was paid with new money or with earlier sale proceeds"
-        >
-          <option value="all">Any funding</option>
-          <option value="new">{FUNDING_LABELS.new}</option>
-          <option value="rolled">{FUNDING_LABELS.rolled}</option>
-          <option value="mixed">{FUNDING_LABELS.mixed}</option>
-        </Select>
-        <Select
-          value={kindFilter}
-          onChange={(e) => setKindFilter(e.target.value as KindFilter)}
-          className="flex-1 min-w-[140px] sm:flex-none"
-          aria-label="Kind filter"
-          title="The kind of product, read from the item's name"
-        >
-          <option value="all">All kinds</option>
-          {KIND_ORDER.map((k) => (
-            <option key={k} value={k}>
-              {PRODUCT_KIND_LABELS[k]}
-            </option>
-          ))}
-        </Select>
         <div className="flex flex-wrap items-center gap-1.5 text-sm text-zinc-600 dark:text-zinc-300">
           <TextInput
             type="date"
@@ -426,16 +392,15 @@ export function HistoryTable({ rows }: { rows: HistoryRow[] }) {
             </button>
           )}
         </div>
-        <label
-          className="flex items-center gap-2 text-sm text-zinc-600 dark:text-zinc-300"
-          title="Show purchases or sales of one product, on one day, at one price, as a single line"
+        <Button
+          type="button"
+          variant="secondary"
+          aria-expanded={moreFilters}
+          onClick={() => setMoreFilters((v) => !v)}
         >
-          <Checkbox
-            checked={combine}
-            onChange={(e) => setCombine(e.target.checked)}
-          />
-          Combine repeats
-        </label>
+          {moreFilters ? "Fewer filters" : "More filters"}
+          {moreActive > 0 && ` (${moreActive})`}
+        </Button>
         <div className="text-xs text-zinc-500 ml-auto">
           {filteredSorted.length === rows.length
             ? `${rows.length} transactions`
@@ -444,6 +409,59 @@ export function HistoryTable({ rows }: { rows: HistoryRow[] }) {
             `, in ${entries.length} lines`}
         </div>
       </div>
+      {moreFilters && (
+        <div className="flex flex-wrap items-center gap-3">
+          <Select
+            value={itemFilter}
+            onChange={(e) => setItemFilter(e.target.value)}
+            className="flex-1 min-w-[140px] sm:flex-none sm:max-w-[240px]"
+            aria-label="Item filter"
+          >
+            <option value="all">All items</option>
+            {itemOptions.map((it) => (
+              <option key={it.id} value={it.id}>
+                {it.name}
+              </option>
+            ))}
+          </Select>
+          <Select
+            value={fundingFilter}
+            onChange={(e) => setFundingFilter(e.target.value as FundingFilter)}
+            className="flex-1 min-w-[140px] sm:flex-none"
+            aria-label="Funding filter"
+            title="Whether a purchase was paid with new money or with earlier sale proceeds"
+          >
+            <option value="all">Any funding</option>
+            <option value="new">{FUNDING_LABELS.new}</option>
+            <option value="rolled">{FUNDING_LABELS.rolled}</option>
+            <option value="mixed">{FUNDING_LABELS.mixed}</option>
+          </Select>
+          <Select
+            value={kindFilter}
+            onChange={(e) => setKindFilter(e.target.value as KindFilter)}
+            className="flex-1 min-w-[140px] sm:flex-none"
+            aria-label="Kind filter"
+            title="The kind of product, read from the item's name"
+          >
+            <option value="all">All kinds</option>
+            {KIND_ORDER.map((k) => (
+              <option key={k} value={k}>
+                {PRODUCT_KIND_LABELS[k]}
+              </option>
+            ))}
+          </Select>
+          <label
+            className="flex items-center gap-2 text-sm text-zinc-600 dark:text-zinc-300"
+            title="Show purchases or sales of one product, on one day, at one price, as a single line"
+          >
+            <Checkbox
+              checked={combine}
+              onChange={(e) => setCombine(e.target.checked)}
+            />
+            Combine repeats
+          </label>
+        </div>
+      )}
 
       <TotalsStrip totals={totals} />
 
@@ -763,7 +781,7 @@ function MobileRow({
           <Money amount={row.finalValueCents} currency={row.currency} />
         </span>
       </div>
-      <div className="flex items-center gap-1.5 text-xs text-zinc-500">
+      <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-zinc-500">
         <span>{new Date(row.occurredAt).toLocaleDateString()}</span>
         <span aria-hidden="true">·</span>
         <span className={label.className}>{label.text}</span>
@@ -877,7 +895,7 @@ function Row({
       <td className="px-4 py-2 whitespace-nowrap text-zinc-500">
         {new Date(row.occurredAt).toLocaleDateString()}
       </td>
-      <td className="px-4 py-2">
+      <td className="px-4 py-2 min-w-64">
         <ItemLink itemId={row.itemId} className="font-medium hover:underline">
           {row.itemName}
         </ItemLink>

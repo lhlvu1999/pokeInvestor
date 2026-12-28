@@ -200,7 +200,7 @@ export default async function AnnualPage({
         <p className="mt-3 text-[11px] text-zinc-500 leading-relaxed max-w-prose">
           {`Years follow UTC dates, so a sale logged just after midnight in your time zone can count toward the day before. Write-offs are gifts, losses and packs you opened: they count in Net, but not in Sales or the win rate.`}
           {foreign.size > 0
-            ? ` Sales made in ${[...foreign].join(", ")} are converted at the exchange rate on the day of the sale, and what they cost at the rate on the day each unit was bought, so the profit includes any currency gain or loss in between. Because of that, this year's total can differ from the Analytics page, which uses today's rate for everything. The download keeps each sale in the currency it happened in.`
+            ? ` Sales made in ${[...foreign].join(", ")} are converted at the exchange rate on the day of the sale, and what they cost at the rate on the day each unit was bought, so the profit includes any currency gain or loss in between. Because of that, this year's total can differ from the Overview report, which uses today's rate for everything. The download keeps each sale in the currency it happened in.`
             : ""}
           {approx > 0
             ? ` ${approx} line${approx === 1 ? "" : "s"} used today's rate for some part, because no rate could be found for that day (rates start in March 2024, and a day that could not be reached is tried again later).`

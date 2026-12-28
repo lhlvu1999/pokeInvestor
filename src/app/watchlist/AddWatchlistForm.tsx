@@ -357,7 +357,7 @@ export function AddWatchlistForm({
           type="button"
           onClick={submit}
           disabled={pending || !name.trim()}
-          className="inline-flex items-center justify-center rounded-md px-4 h-10 text-sm font-medium bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900 disabled:opacity-50"
+          className="inline-flex items-center justify-center rounded-md px-4 h-10 text-sm font-medium bg-zinc-900 text-white dark:bg-accent dark:text-zinc-950 disabled:opacity-50"
         >
           {pending ? "Adding…" : "Add"}
         </button>

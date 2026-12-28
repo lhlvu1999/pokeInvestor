@@ -111,7 +111,7 @@ export default async function InsightsPage({
   return (
     <div className="flex flex-col gap-6 max-w-5xl">
       <div>
-        <h1 className="text-2xl font-semibold">Insights</h1>
+        <h1 className="text-2xl font-semibold">Creator insights</h1>
         <p className="text-xs text-zinc-500 mt-1">
           LLM-extracted opinions from the videos in your source list. Top
           signals aggregate across multiple creators; the feed below shows
@@ -131,7 +131,7 @@ export default async function InsightsPage({
         </div>
       )}
 
-      <Card className="p-4 sm:p-5 sticky top-[6.5rem] z-[5]">
+      <Card className="p-4 sm:p-5 sticky top-[4.25rem] z-[5]">
         <InsightFilters
           channels={channels}
           initial={{

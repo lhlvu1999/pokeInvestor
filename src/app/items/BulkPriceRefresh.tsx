@@ -331,7 +331,7 @@ export function BulkPriceRefresh({
               type="button"
               onClick={run}
               disabled={total === 0}
-              className="inline-flex items-center justify-center rounded-md px-4 h-10 text-sm font-medium bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900 disabled:opacity-50"
+              className="inline-flex items-center justify-center rounded-md px-4 h-10 text-sm font-medium bg-zinc-900 text-white dark:bg-accent dark:text-zinc-950 disabled:opacity-50"
             >
               {total === 0
                 ? "Nothing to update"

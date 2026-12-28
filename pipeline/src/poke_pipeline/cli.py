@@ -20,6 +20,7 @@ from poke_pipeline import (
     catalog,
     catalog_images,
     catalog_link,
+    crypto_alerts,
     discover,
     extract,
     floor_alerts,
@@ -191,6 +192,11 @@ def cmd_watchlist_alerts(
         "--floor/--no-floor",
         help="Also run the price-floor alerts (see floor-alerts).",
     ),
+    crypto: bool = typer.Option(
+        True,
+        "--crypto/--no-crypto",
+        help="Also run the crypto price-target alerts (see crypto-alerts).",
+    ),
 ) -> None:
     """Alert (via ALERT_WEBHOOK_URL) when a watchlist item's market price
     reaches its buy target. One alert per crossing; re-arms when the price
@@ -223,6 +229,28 @@ def cmd_watchlist_alerts(
                 f"floor-alerts: {f.checked} checked, {f.alerted} alerted, "
                 f"{f.rearmed} re-armed, {f.skipped} skipped (nothing held, or currency mismatch)"
             )
+        if crypto:
+            c = crypto_alerts.run(dry_run=dry_run)
+            typer.echo(f"crypto-alerts: {c.checked} checked, {c.alerted} alerted, {c.rearmed} re-armed")
+    finally:
+        close_pool()
+
+
+@app.command("crypto-alerts")
+def cmd_crypto_alerts(
+    dry_run: bool = typer.Option(
+        False,
+        "--dry-run",
+        help="Print what would be sent; post nothing and change nothing.",
+    ),
+) -> None:
+    """Alert (via ALERT_WEBHOOK_URL) when a coin reaches a crypto price watch's
+    target. One alert per crossing; re-arms when the price moves back. Prices are
+    kept by the web app's scheduled refresh. Also runs as part of watchlist-alerts.
+    """
+    try:
+        c = crypto_alerts.run(dry_run=dry_run)
+        typer.echo(f"crypto-alerts: {c.checked} checked, {c.alerted} alerted, {c.rearmed} re-armed")
     finally:
         close_pool()
 

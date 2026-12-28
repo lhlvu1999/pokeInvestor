@@ -6,11 +6,17 @@ realized and unrealized profit, and values what you hold with live market prices
 Around that sit analytics, a card and set catalogue, alerts, backups and an
 optional login.
 
-What is in it, by area (the header shows the same grouping):
+**Finding your way:** on a computer everything is in the sidebar, grouped by area; groups fold, and the app
+remembers which. On a phone a bar along the bottom has Home, Cards, Crypto and Reports, and **Menu** opens the
+rest. The search box (⌘K) finds pages as well as items. **Home** opens with your net worth, cards and
+crypto added up in your display currency, when you hold both. The list of pages is in `src/lib/calc/nav.ts`.
 
-- **Stock:** dashboard, items (with pictures, tags, sell targets and price floors), watchlist,
+What is in it, by area:
+
+- **Cards:** items (with pictures, tags, sell targets and price floors), watchlist,
   offer builder, share snapshot, history, stock count, import (CSV and screenshots).
-- **Analytics:** returns and a comparison with the market, what you paid against the market
+- **Crypto:** coins you hold or watch, in US dollars (see Crypto below).
+- **Card reports:** returns and a comparison with the market, what you paid against the market
   price when you bought and where in its range you bought and sold, exposure (with how long you have
   held your stock and how fast it has been selling), graded slabs against raw cards, a yearly sales
   report with a tax-friendly CSV, stock on any day, and set and market insights from the catalogue.
@@ -74,6 +80,7 @@ For a clean demo with sample Charizard / Pikachu data, use
 | `npm run db:generate`                | Generate a new SQL migration from `schema.ts`                                                                                                     |
 | `npm run db:migrate`                 | Apply pending migrations, then bring the schema fully up to date (the same idempotent statements as the admin page's "Sync schema") and verify it |
 | `npm run check:schema`               | List any table or column the code expects but the database lacks (read-only)                                                                      |
+| `npm run wifi`                       | Serve the app to the other devices on your Wi-Fi; needs a password (see Use it on your Wi-Fi) |
 | `npm run backup`                     | Write a backup file to `~/PokeInvestorBackups` and keep the newest 30 (see Backups)                                                               |
 | `npm run refresh-prices`             | Refresh market prices for what you hold, without the web app (see Refreshing prices on a schedule)                                                |
 | `npm run smoke`                      | With the app running, visit every page and download and report any that fail (read-only)                                                          |
@@ -161,6 +168,10 @@ because that is the cost the next sale books; under the average method every uni
 average and the card says so. Purchases still on the way are not held yet and are not listed. It is
 hidden when everything came in one batch, and when the market price is in another currency the
 gain column is left out.
+
+The **Items** list puts what matters first: market price, **Worth** (the units you hold at that price),
+unrealized profit, then **Cost** (what those units cost) and the rest. It shows your eight most-used tags, with
+the others behind "+N more", and the jobs you do now and then are in the ⋯ menu.
 
 The **Items** list has an **Oldest** column (and a "Oldest stock" choice in the phone sort menu): how
 long the oldest unit still held has been held, with its purchase date on hover. Click the header to put
@@ -430,9 +441,11 @@ PATH=/path/to/node/bin:/usr/bin:/bin
 Run `npm run backup` once by hand first: it creates the folder, and if macOS asks for
 permission to reach it, that is the moment to say yes.
 
-A backup holds what you bought and sold, items, pictures, price history, the watchlist and
-settings. It leaves out what can be fetched again (the catalogue, creator-video results,
-Japan vs US lookups) and the PriceCharting token. A copy of your finances is a file you should
+A backup holds what you bought and sold, items, pictures, price history, the watchlist, your crypto
+(coins, buys and sells, price watches, target mix and notes) and settings. It leaves out what can be
+fetched again (the catalogue, creator-video results, Japan vs US lookups, saved coin prices) and the
+PriceCharting token. A test fails when a new table is neither backed up nor listed as left out on purpose.
+Backups made before crypto was added restore as before; they have no crypto in them. A copy of your finances is a file you should
 keep somewhere only you can read; do not put it in the project or share it.
 
 ## Sell targets
@@ -501,6 +514,22 @@ what your stock is worth. On the public ntfy.sh server a topic name is the only 
 others from reading it, so pick a long random one and treat it like a password, or run your own
 ntfy server. Slack and Discord messages sit in your workspace's history.
 
+## Use it on your Wi-Fi
+
+Your phone, tablet or another computer can use the app while this computer runs it:
+
+1. Put a password in `.env`: `APP_PASSWORD=` and at least 8 characters (see **Access** above).
+2. Run `npm run wifi`. It builds the app, prints the addresses to open (on a Mac the short name
+   `http://poke.local`, and always one like `http://192.168.1.20:3000`) and serves it. `npm run wifi -- --no-build` starts the last build again without waiting.
+3. Open that address on the other device and sign in.
+
+It refuses to start without a password. It works while this computer is awake with Docker running, and only
+on the same Wi-Fi. The short name follows the computer when its address changes; for another name, set
+`APP_WIFI_NAME=cards` in `.env` to get `http://cards.local`. Some older Android phones do not understand
+`.local` names: use the number address there. The
+traffic is not encrypted, so use it at home rather than on shared or public Wi-Fi. The database accepts
+connections from this computer only (`docker-compose.yml`), so the password protects everything.
+
 ## Install on your phone
 
 The app can be added to a phone's home screen, so it opens in its own window with its own
@@ -520,7 +549,7 @@ needs a connection, and a hosted copy keeps asking for the password as before.
 src/
   proxy.ts                The login gate and no-login host check
   app/                    Next.js routes (App Router)
-    page.tsx              Dashboard
+    page.tsx              Home: net worth, needs attention, cards and crypto
     items/                List, detail, new, tags and sets, PSA certificate check,
                           SNKRDUNK links, held prices
     transactions/         Add and edit; bundle/ splits one price across several products
@@ -533,7 +562,7 @@ src/
     login/                Sign-in page (when a password is set)
     api/                  CSV exports, backup, restore, auth, item pictures
     manifest.ts, pwa-icon/  Home-screen name, colours and icons (public)
-  components/             Reusable UI (Nav, Money, ItemThumb, charts...)
+  components/             Reusable UI (AppNav, Money, ItemThumb, charts...)
   db/
     schema.ts             Drizzle schema
     sync_statements.ts    Idempotent statements that bring any database up to date
@@ -546,7 +575,7 @@ src/
                           price sources, value bridge, PSA, SNKRDUNK checks
     server/               Database loaders and server actions
     currency.ts, fx.ts, ebay.ts, pricecharting.ts, csv.ts, ...
-scripts/                  smoke.ts, backup.ts, refresh-prices.ts, check-schema.ts, check-vision.ts,
+scripts/                  smoke.ts, serve-wifi.ts, backup.ts, refresh-prices.ts, check-schema.ts, check-vision.ts,
                           gen-replay-vectors.ts
 pipeline/                 Python pipeline: see pipeline/README.md
 drizzle/                  The original SQL migrations (later changes are in
@@ -626,6 +655,35 @@ on every read, so edits and out-of-order entries are handled without stored
 snapshots. The pipeline has its own tested copy of the replay
 (`pipeline/src/poke_pipeline/replay.py`), checked against the app's with shared
 vectors.
+
+## Crypto
+
+The **CRYPTO** section tracks coins you hold or watch, in US dollars: a portfolio with a value-versus-cost
+chart (also on the dashboard), a market overview, a research page and a comparison for any coin, an analysis
+of your holdings, and a plan page for your own target mix and notes. Prices and history come from
+[CoinGecko](https://www.coingecko.com/en/api). Nothing there is advice; it describes what you hold and have done.
+
+- **Rate limits.** CoinGecko without a key allows about 5 calls a minute, shared per internet address. A free
+  Demo key allows about 100 a minute: create one at coingecko.com/en/api and set `COINGECKO_API_KEY`
+  (in `.env`, and in Vercel's environment variables when deployed). Restart the app after setting it.
+- **Saved daily prices.** A year of daily prices per coin is kept in the database (`crypto_price_history`), so
+  charts and analysis open without asking CoinGecko every time. Saved prices count as fresh for 3 hours; after
+  that they are refreshed, a few coins a minute at most. If CoinGecko is rate-limiting, the saved prices are shown
+  with a note saying how old they are. The daily scheduled refresh (`/api/cron/refresh-prices`) also brings the
+  saved prices of coins you hold or watch up to date, spaced to stay inside the limit.
+- **Simulator.** The Simulator page looks back at what buying a coin would have done, and lets you compare several ways
+  of buying on the same chart: all at once, dollar-cost averaging (weekly to quarterly, spread over the whole period or
+  just the first months, with an optional share bought on day one), value averaging, buying only on dips, and a trend
+  rule (hold while above the 200-day average). Every plan starts with the whole amount as cash and is judged on what that
+  amount was worth, so they compare fairly; a fee is taken from every buy and sell. It also shows how each length of
+  time (30 days to 4 years) has turned out across all start days, and lets you type your own what-if percentages.
+  "Explore any day" shows, for any date, the money put in against what it was worth, with average cost, drawdown and every
+  trade (CSV download). "If you had started on a different day" replays each plan from many start dates, to show whether a
+  result was typical. Rules that react to price decide on one day's close and trade at the next, so they never peek ahead. It replays history only: it makes no forecast and gives no advice. Years of daily closes
+  come from Binance's free public market data (USDT pairs, a short verified list of major coins matched by CoinGecko id)
+  and are kept in the database (`crypto_long_history`), then topped up every few hours. Binance refuses some countries; if
+  your server is in one, the simulator says so. For tests, `BINANCE_API_BASE` points it elsewhere.
+- **Setting up.** New tables arrive with `npm run db:migrate` (or Admin -> Sync schema).
 
 ## Where market prices come from
 

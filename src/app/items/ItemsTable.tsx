@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { ItemLink } from "@/components/ItemDrawer";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
@@ -42,6 +41,7 @@ type SortKey =
   | "sold"
   | "avgCost"
   | "stockValue"
+  | "worth"
   | "market"
   | "range"
   | "totalSpent"
@@ -66,6 +66,7 @@ const NUMERIC_KEYS: SortKey[] = [
   "sold",
   "avgCost",
   "stockValue",
+  "worth",
   "market",
   "range",
   "totalSpent",
@@ -73,6 +74,9 @@ const NUMERIC_KEYS: SortKey[] = [
   "unrealized",
   "total",
 ];
+
+/** Tags offered before the rest wait behind "+N more". */
+const TAGS_SHOWN = 8;
 
 type Status = "in-stock" | "on-the-way" | "sold-out" | "empty";
 
@@ -170,6 +174,9 @@ function valueFor(
         : 0;
     case "stockValue":
       return conv.inventoryCost;
+    case "worth":
+      // Items without a price sort below everything when highest comes first.
+      return conv.hasPrice ? conv.marketValue : -1;
     case "market":
       return withVal.latestPrice?.priceCents ?? -1;
     case "range":
@@ -295,13 +302,21 @@ export function ItemsTable({
     searchParams,
   ]);
 
+  // Most used first. Only the first few are shown until you ask for the rest; one you have picked
+  // is always in view, wherever it stands.
   const allTags = useMemo(() => {
-    const set = new Set<string>();
+    const uses = new Map<string, number>();
     for (const it of items) {
-      for (const t of it.item.tags) set.add(t);
+      for (const t of it.item.tags) uses.set(t, (uses.get(t) ?? 0) + 1);
     }
-    return Array.from(set).sort();
+    return [...uses.keys()].sort(
+      (a, b) => uses.get(b)! - uses.get(a)! || a.localeCompare(b),
+    );
   }, [items]);
+  const [allTagsShown, setAllTagsShown] = useState(false);
+  const shownTags = allTagsShown
+    ? allTags
+    : allTags.filter((t, i) => i < TAGS_SHOWN || activeTags.includes(t));
 
   function toggleTag(tag: string) {
     setActiveTags((prev) =>
@@ -458,24 +473,17 @@ export function ItemsTable({
       </div>
       {allTags.length > 0 && (
         <div className="flex items-center gap-1.5 overflow-x-auto sm:flex-wrap sm:overflow-visible -mx-4 px-4 sm:mx-0 sm:px-0 pb-1 sm:pb-0">
-          <span className="text-xs text-zinc-500 mr-1 shrink-0">Tags:</span>
-          <Link
-            href="/items/tags"
-            className="shrink-0 text-[11px] text-sky-700 dark:text-sky-400 hover:underline mr-1"
-            title="Rename your set tags to the catalogue's set names"
-          >
-            Tidy
-          </Link>
-          {allTags.map((tag) => {
+          <span className="text-xs text-zinc-500 mr-1 shrink-0">Tags</span>
+          {shownTags.map((tag) => {
             const active = activeTags.includes(tag);
             return (
               <button
                 key={tag}
                 type="button"
                 onClick={() => toggleTag(tag)}
-                className={`shrink-0 text-xs sm:text-[10px] rounded-full px-3 py-1.5 sm:px-2 sm:py-0.5 border ${
+                className={`shrink-0 text-xs rounded-full px-3 py-1.5 sm:px-2.5 sm:py-1 border ${
                   active
-                    ? "border-zinc-900 bg-zinc-900 text-white dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-900"
+                    ? "border-zinc-900 bg-zinc-900 text-white dark:border-accent dark:bg-accent dark:text-zinc-950"
                     : "border-zinc-300 dark:border-zinc-700 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800"
                 }`}
               >
@@ -483,11 +491,23 @@ export function ItemsTable({
               </button>
             );
           })}
+          {allTags.length > TAGS_SHOWN && (
+            <button
+              type="button"
+              aria-expanded={allTagsShown}
+              onClick={() => setAllTagsShown((v) => !v)}
+              className="shrink-0 text-xs text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100 px-2 py-1.5 sm:py-0.5"
+            >
+              {allTagsShown
+                ? "Fewer"
+                : `+${allTags.length - shownTags.length} more`}
+            </button>
+          )}
           {activeTags.length > 0 && (
             <button
               type="button"
               onClick={() => setActiveTags([])}
-              className="shrink-0 text-xs sm:text-[10px] text-zinc-500 hover:underline ml-1 px-2 py-1.5 sm:p-0"
+              className="shrink-0 text-xs text-zinc-500 hover:underline px-2 py-1.5 sm:py-0.5"
             >
               clear
             </button>
@@ -525,7 +545,7 @@ export function ItemsTable({
         <span className="font-medium text-zinc-700 dark:text-zinc-300">
           {sortKey === "recent"
             ? "most recently updated"
-            : `${sortKey} (${sortDir})`}
+            : `${SORT_LABELS[sortKey].toLowerCase()}, ${sortWay(sortKey, sortDir)}`}
         </span>
         {sortKey !== "recent" && (
           <button
@@ -582,7 +602,6 @@ export function ItemsTable({
                 sortDir={sortDir}
                 onClick={onHeaderClick}
               />
-              <th className="px-4 py-2 font-medium text-left">Tags</th>
               <SortHeader
                 col="status"
                 label="Status"
@@ -600,24 +619,32 @@ export function ItemsTable({
                 onClick={onHeaderClick}
               />
               <SortHeader
-                col="age"
-                label="Oldest"
+                col="market"
+                label="Market"
                 align="right"
                 sortKey={sortKey}
                 sortDir={sortDir}
                 onClick={onHeaderClick}
               />
               <SortHeader
-                col="pending"
-                label="Pending"
+                col="worth"
+                label="Worth"
                 align="right"
                 sortKey={sortKey}
                 sortDir={sortDir}
                 onClick={onHeaderClick}
               />
               <SortHeader
-                col="sold"
-                label="Sold"
+                col="unrealized"
+                label="Unrealized"
+                align="right"
+                sortKey={sortKey}
+                sortDir={sortDir}
+                onClick={onHeaderClick}
+              />
+              <SortHeader
+                col="stockValue"
+                label="Cost"
                 align="right"
                 sortKey={sortKey}
                 sortDir={sortDir}
@@ -632,22 +659,6 @@ export function ItemsTable({
                 onClick={onHeaderClick}
               />
               <SortHeader
-                col="stockValue"
-                label={`Stock value (${displayCurrency})`}
-                align="right"
-                sortKey={sortKey}
-                sortDir={sortDir}
-                onClick={onHeaderClick}
-              />
-              <SortHeader
-                col="market"
-                label="Market"
-                align="right"
-                sortKey={sortKey}
-                sortDir={sortDir}
-                onClick={onHeaderClick}
-              />
-              <SortHeader
                 col="range"
                 label="In range"
                 align="right"
@@ -656,8 +667,8 @@ export function ItemsTable({
                 onClick={onHeaderClick}
               />
               <SortHeader
-                col="totalSpent"
-                label={`Total spent (${displayCurrency})`}
+                col="age"
+                label="Oldest"
                 align="right"
                 sortKey={sortKey}
                 sortDir={sortDir}
@@ -665,15 +676,7 @@ export function ItemsTable({
               />
               <SortHeader
                 col="realized"
-                label={`Realized (${displayCurrency})`}
-                align="right"
-                sortKey={sortKey}
-                sortDir={sortDir}
-                onClick={onHeaderClick}
-              />
-              <SortHeader
-                col="unrealized"
-                label={`Unrealized (${displayCurrency})`}
+                label="Realized"
                 align="right"
                 sortKey={sortKey}
                 sortDir={sortDir}
@@ -681,7 +684,31 @@ export function ItemsTable({
               />
               <SortHeader
                 col="total"
-                label={`Total (${displayCurrency})`}
+                label="Total profit"
+                align="right"
+                sortKey={sortKey}
+                sortDir={sortDir}
+                onClick={onHeaderClick}
+              />
+              <SortHeader
+                col="sold"
+                label="Sold"
+                align="right"
+                sortKey={sortKey}
+                sortDir={sortDir}
+                onClick={onHeaderClick}
+              />
+              <SortHeader
+                col="totalSpent"
+                label="Total spent"
+                align="right"
+                sortKey={sortKey}
+                sortDir={sortDir}
+                onClick={onHeaderClick}
+              />
+              <SortHeader
+                col="pending"
+                label="Pending"
                 align="right"
                 sortKey={sortKey}
                 sortDir={sortDir}
@@ -700,7 +727,7 @@ export function ItemsTable({
                   key={item.id}
                   className="hover:bg-zinc-50 dark:hover:bg-zinc-900/40"
                 >
-                  <td className="px-4 py-3">
+                  <td className="px-4 py-3 min-w-64">
                     <div className="flex items-center gap-3 min-w-0">
                       <ItemThumb imageUrl={item.imageUrl} name={item.name} />
                       <div className="min-w-0">
@@ -722,28 +749,25 @@ export function ItemsTable({
                               .join(" • ")}
                           </div>
                         )}
+                        {item.tags.length > 0 && (
+                          <div className="mt-1.5 flex flex-wrap gap-1">
+                            {item.tags.map((t) => (
+                              <button
+                                key={t}
+                                type="button"
+                                onClick={() => toggleTag(t)}
+                                className="cursor-pointer"
+                              >
+                                <TagBadge tag={t} />
+                              </button>
+                            ))}
+                          </div>
+                        )}
                       </div>
                     </div>
                   </td>
                   <td className="px-4 py-3">
-                    <div className="flex flex-wrap gap-1">
-                      {item.tags.map((t) => (
-                        <button
-                          key={t}
-                          type="button"
-                          onClick={() => toggleTag(t)}
-                          className="cursor-pointer"
-                        >
-                          <TagBadge tag={t} />
-                        </button>
-                      ))}
-                      {item.tags.length === 0 && (
-                        <span className="text-xs text-zinc-400">—</span>
-                      )}
-                    </div>
-                  </td>
-                  <td className="px-4 py-3">
-                    <div className="flex flex-wrap gap-1">
+                    <div className="flex flex-col items-start gap-1 whitespace-nowrap">
                       {statusesOf(valuation).map((s) => (
                         <StatusBadge key={s} status={s} />
                       ))}
@@ -751,49 +775,6 @@ export function ItemsTable({
                   </td>
                   <td className="px-4 py-3 text-right tabular-nums">
                     {valuation.quantity}
-                  </td>
-                  <td
-                    className="px-4 py-3 text-right tabular-nums text-zinc-500 whitespace-nowrap"
-                    title={
-                      oldestHeldAt
-                        ? `The oldest unit still held was bought ${oldestHeldAt.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}`
-                        : undefined
-                    }
-                  >
-                    {oldestHeldAt
-                      ? heldFor(ageDays(oldestHeldAt, new Date(nowMs)))
-                      : "—"}
-                  </td>
-                  <td
-                    className={`px-4 py-3 text-right tabular-nums ${
-                      valuation.pendingQuantity > 0
-                        ? "text-amber-700 dark:text-amber-400 font-medium"
-                        : "text-zinc-400"
-                    }`}
-                    title={
-                      valuation.pendingQuantity > 0
-                        ? "Buys paid for but not yet received"
-                        : undefined
-                    }
-                  >
-                    {valuation.pendingQuantity}
-                  </td>
-                  <td className="px-4 py-3 text-right tabular-nums text-zinc-500">
-                    {valuation.soldQuantity}
-                  </td>
-                  <td className="px-4 py-3 text-right tabular-nums">
-                    <Money
-                      amount={valuation.avgCostCents}
-                      currency={valuation.currency}
-                    />
-                  </td>
-                  <td className="px-4 py-3 text-right tabular-nums font-medium">
-                    <Money
-                      amount={
-                        valuation.quantity > 0 ? conv.inventoryCost : null
-                      }
-                      currency={displayCurrency}
-                    />
                   </td>
                   <td className="px-4 py-3 text-right tabular-nums">
                     <Money
@@ -813,6 +794,37 @@ export function ItemsTable({
                       }
                     />
                   </td>
+                  <td className="px-4 py-3 text-right tabular-nums font-medium">
+                    <Money
+                      amount={
+                        valuation.quantity > 0 && conv.hasPrice
+                          ? conv.marketValue
+                          : null
+                      }
+                      currency={displayCurrency}
+                    />
+                  </td>
+                  <td className="px-4 py-3 text-right tabular-nums">
+                    <Money
+                      amount={valuation.quantity > 0 && latestPrice ? conv.unrealized : null}
+                      currency={displayCurrency}
+                      signed
+                    />
+                  </td>
+                  <td className="px-4 py-3 text-right tabular-nums">
+                    <Money
+                      amount={
+                        valuation.quantity > 0 ? conv.inventoryCost : null
+                      }
+                      currency={displayCurrency}
+                    />
+                  </td>
+                  <td className="px-4 py-3 text-right tabular-nums">
+                    <Money
+                      amount={valuation.quantity > 0 ? valuation.avgCostCents : null}
+                      currency={valuation.currency}
+                    />
+                  </td>
                   <td className="px-4 py-3 text-right tabular-nums whitespace-nowrap">
                     {position != null ? (
                       <span className="inline-flex items-center gap-2">
@@ -825,11 +837,17 @@ export function ItemsTable({
                       <span className="text-zinc-400">—</span>
                     )}
                   </td>
-                  <td className="px-4 py-3 text-right tabular-nums">
-                    <Money
-                      amount={conv.totalSpent}
-                      currency={displayCurrency}
-                    />
+                  <td
+                    className="px-4 py-3 text-right tabular-nums text-zinc-500 whitespace-nowrap"
+                    title={
+                      oldestHeldAt
+                        ? `The oldest unit still held was bought ${oldestHeldAt.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}`
+                        : undefined
+                    }
+                  >
+                    {oldestHeldAt
+                      ? heldFor(ageDays(oldestHeldAt, new Date(nowMs)))
+                      : "—"}
                   </td>
                   <td className="px-4 py-3 text-right tabular-nums">
                     <Money
@@ -840,13 +858,6 @@ export function ItemsTable({
                   </td>
                   <td className="px-4 py-3 text-right tabular-nums">
                     <Money
-                      amount={latestPrice ? conv.unrealized : null}
-                      currency={displayCurrency}
-                      signed
-                    />
-                  </td>
-                  <td className="px-4 py-3 text-right tabular-nums font-medium">
-                    <Money
                       amount={
                         conv.realized + (latestPrice ? conv.unrealized : 0)
                       }
@@ -854,13 +865,36 @@ export function ItemsTable({
                       signed
                     />
                   </td>
+                  <td className="px-4 py-3 text-right tabular-nums text-zinc-500">
+                    {valuation.soldQuantity}
+                  </td>
+                  <td className="px-4 py-3 text-right tabular-nums">
+                    <Money
+                      amount={conv.totalSpent}
+                      currency={displayCurrency}
+                    />
+                  </td>
+                  <td
+                    className={`px-4 py-3 text-right tabular-nums ${
+                      valuation.pendingQuantity > 0
+                        ? "text-amber-700 dark:text-amber-400 font-medium"
+                        : "text-zinc-400"
+                    }`}
+                    title={
+                      valuation.pendingQuantity > 0
+                        ? "Buys paid for but not yet received"
+                        : undefined
+                    }
+                  >
+                    {valuation.pendingQuantity}
+                  </td>
                 </tr>
               ),
             )}
             {sorted.length === 0 && (
               <tr>
                 <td
-                  colSpan={13}
+                  colSpan={15}
                   className="px-4 py-8 text-center text-sm text-zinc-500"
                 >
                   No items match the current filters.
@@ -881,21 +915,35 @@ export function ItemsTable({
   );
 }
 
-const MOBILE_SORTS: [SortKey, string][] = [
-  ["recent", "Recently updated"],
-  ["name", "Name"],
-  ["stockValue", "Stock value"],
-  ["total", "Total profit"],
-  ["unrealized", "Unrealized"],
-  ["realized", "Realized"],
-  ["held", "Held"],
-  ["age", "Oldest stock"],
-  ["market", "Market price"],
-  ["range", "Position in range"],
-  ["avgCost", "Avg cost"],
-  ["totalSpent", "Total spent"],
-  ["status", "Status"],
-];
+const SORT_LABELS: Record<SortKey, string> = {
+  recent: "Recently updated",
+  name: "Name",
+  worth: "Worth",
+  stockValue: "Cost of stock",
+  total: "Total profit",
+  unrealized: "Unrealized",
+  realized: "Realized",
+  held: "Held",
+  age: "Oldest stock",
+  market: "Market price",
+  range: "Position in range",
+  avgCost: "Avg cost",
+  totalSpent: "Total spent",
+  status: "Status",
+  sold: "Sold",
+  pending: "Pending",
+};
+/** Offered in the phone's sort menu, where there are no column headings to press. */
+const MOBILE_SORTS = Object.entries(SORT_LABELS) as [SortKey, string][];
+
+const sortWay = (key: SortKey, dir: SortDir): string =>
+  NUMERIC_KEYS.includes(key)
+    ? dir === "desc"
+      ? "highest first"
+      : "lowest first"
+    : dir === "asc"
+      ? "A to Z"
+      : "Z to A";
 
 /**
  * Small flags for a held item whose market price has reached the sell target
@@ -1088,7 +1136,13 @@ function ItemCard({
               </span>
             )}
           </CardStat>
-          <CardStat label="Stock value">
+          <CardStat label="Worth">
+            <Money
+              amount={valuation.quantity > 0 && conv.hasPrice ? conv.marketValue : null}
+              currency={displayCurrency}
+            />
+          </CardStat>
+          <CardStat label="Cost">
             <Money
               amount={valuation.quantity > 0 ? conv.inventoryCost : null}
               currency={displayCurrency}

@@ -27,7 +27,7 @@ export default async function SourcesPage() {
     <div className="flex flex-col gap-6 max-w-5xl">
       <div className="flex items-baseline justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-semibold">YouTube sources</h1>
+          <h1 className="text-2xl font-semibold">Creator channels</h1>
           <p className="text-xs text-zinc-500 mt-1">
             Channels and individual videos the insight pipeline will crawl.
             Pausing keeps history but stops new fetches.

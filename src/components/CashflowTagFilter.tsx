@@ -72,7 +72,7 @@ export function CashflowTagFilter({
           onClick={(e) => go(e, c.href)}
           className={`text-[10px] rounded-full px-2 py-0.5 border transition-colors ${
             c.active
-              ? "border-zinc-900 bg-zinc-900 text-white dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-900"
+              ? "border-zinc-900 bg-zinc-900 text-white dark:border-accent dark:bg-accent dark:text-zinc-950"
               : "border-zinc-300 dark:border-zinc-700 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800"
           }`}
         >

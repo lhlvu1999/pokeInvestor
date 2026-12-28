@@ -120,7 +120,7 @@ export function TagCleanup({ rows, suggestions }: { rows: Row[]; suggestions: st
                 <button
                   type="submit"
                   disabled={pending || !name.trim()}
-                  className="h-8 rounded px-3 text-xs font-medium bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900 disabled:opacity-50"
+                  className="h-8 rounded px-3 text-xs font-medium bg-zinc-900 text-white dark:bg-accent dark:text-zinc-950 disabled:opacity-50"
                 >
                   Rename
                 </button>

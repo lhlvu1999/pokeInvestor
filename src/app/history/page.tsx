@@ -1,5 +1,7 @@
 export const dynamic = "force-dynamic";
 
+import Link from "next/link";
+import { MoreMenu } from "@/components/MoreMenu";
 import { asc, desc, eq } from "drizzle-orm";
 import { db } from "@/db/client";
 import { items, transactions } from "@/db/schema";
@@ -12,6 +14,8 @@ import { getPurchaseFunding } from "@/lib/server/capital";
 import { getCostMethod, getDisplayCurrency } from "@/lib/server/settings";
 import { saleCosts } from "@/lib/calc/holdings";
 import { safe } from "@/lib/server/safe";
+
+const MENU_ITEM = "block rounded-md px-3 py-2 hover:bg-zinc-100 dark:hover:bg-zinc-800";
 
 export default async function HistoryPage() {
   const [deleted, funding] = await Promise.all([
@@ -99,7 +103,7 @@ export default async function HistoryPage() {
     <div className="flex flex-col gap-6">
       <div className="flex flex-wrap items-start gap-x-2 gap-y-3">
         <div className="mr-auto min-w-0">
-          <h1 className="text-2xl font-semibold">Transaction history</h1>
+          <h1 className="text-2xl font-semibold">Buys and sells</h1>
           <p className="text-xs text-zinc-500 mt-1">
             All transactions across all items, newest first.
           </p>
@@ -112,20 +116,17 @@ export default async function HistoryPage() {
           Add transaction
         </ButtonLink>
         <div className="order-3 sm:order-2 flex gap-2 w-full sm:w-auto">
-          <a
-            href="/api/export/transactions"
-            className="inline-flex flex-1 sm:flex-none items-center justify-center gap-2 whitespace-nowrap rounded-md px-4 h-10 text-sm font-medium border border-zinc-300 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800"
-          >
-            Export CSV
-          </a>
           <BulkPasteButton existing={existing} />
-          <ButtonLink
-            href="/import"
-            variant="secondary"
-            className="flex-1 sm:flex-none"
-          >
-            Import CSV
-          </ButtonLink>
+          <MoreMenu label="More for your buys and sells">
+            <Link role="menuitem" href="/import" className={MENU_ITEM}>
+              <span className="block text-sm font-medium">Import CSV</span>
+              <span className="block text-xs text-zinc-500">Bring in rows from a spreadsheet</span>
+            </Link>
+            <a role="menuitem" href="/api/export/transactions" className={MENU_ITEM}>
+              <span className="block text-sm font-medium">Export CSV</span>
+              <span className="block text-xs text-zinc-500">Every buy and sell, for a spreadsheet</span>
+            </a>
+          </MoreMenu>
         </div>
       </div>
 

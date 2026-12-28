@@ -112,7 +112,7 @@ export function CardPicker({ id, hint }: { id: string; hint: string }) {
                 type="button"
                 disabled={pending}
                 onClick={() => choose(h)}
-                className="shrink-0 rounded-md bg-zinc-900 px-2.5 h-7 text-[11px] font-medium text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900 disabled:opacity-50"
+                className="shrink-0 rounded-md bg-zinc-900 px-2.5 h-7 text-[11px] font-medium text-white hover:bg-zinc-800 dark:bg-accent dark:text-zinc-950 disabled:opacity-50"
               >
                 Use this
               </button>

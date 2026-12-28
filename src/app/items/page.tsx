@@ -1,5 +1,7 @@
 export const dynamic = "force-dynamic";
 
+import Link from "next/link";
+import { MoreMenu } from "@/components/MoreMenu";
 import { ButtonLink, EmptyState } from "@/components/ui";
 import { positionsByItem } from "@/lib/calc/range_now";
 import { getDashboardData } from "@/lib/server/portfolio";
@@ -10,6 +12,16 @@ import { pendingHoldSummary } from "@/lib/server/price_holds";
 import { getDisplayCurrency } from "@/lib/server/settings";
 import { BulkPriceRefresh } from "./BulkPriceRefresh";
 import { ItemsTable } from "./ItemsTable";
+
+/** Jobs you do now and then, behind the ⋯ button so the list starts higher up the page. */
+const MORE = [
+  { href: "/stock-count", label: "Count stock", detail: "Check what is on the shelf against the app" },
+  { href: "/catalog/links", label: "Link to the catalogue", detail: "Gives an item daily prices and its set" },
+  { href: "/items/snkrdunk", label: "Link slabs to SNKRDUNK", detail: "Asking prices from Japan" },
+  { href: "/items/psa-certs", label: "Check slabs against PSA", detail: "Look up each cert number" },
+  { href: "/items/tags", label: "Tidy tags", detail: "Rename and merge your set tags" },
+];
+const MENU_ITEM = "block rounded-md px-3 py-2 hover:bg-zinc-100 dark:hover:bg-zinc-800";
 
 export default async function ItemsPage() {
   const displayCurrency = await getDisplayCurrency();
@@ -52,35 +64,31 @@ export default async function ItemsPage() {
           New item
         </ButtonLink>
         <div className="order-3 sm:order-2 flex gap-2 w-full sm:w-auto">
-          <a
-            href="/api/export/transactions"
-            className="inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-md px-4 h-10 text-sm font-medium border border-zinc-300 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800"
-          >
-            Export CSV
-          </a>
-          <ButtonLink href="/catalog/links" variant="secondary">
-            Link to catalogue
-          </ButtonLink>
-          <ButtonLink href="/items/snkrdunk" variant="secondary">
-            Link slabs to SNKRDUNK
-          </ButtonLink>
-          <ButtonLink href="/items/psa-certs" variant="secondary">
-            Check slabs against PSA
-          </ButtonLink>
           {held.count > 0 && (
             <ButtonLink href="/items/held-prices" variant="secondary">
               Held prices ({held.count})
             </ButtonLink>
           )}
-          <ButtonLink href="/stock-count" variant="secondary">
-            Count stock
-          </ButtonLink>
           <BulkPriceRefresh
             targets={refreshTargets.eligible}
             onCooldown={refreshTargets.onCooldown}
             tcg={refreshTargets.tcg}
             snkrdunk={refreshTargets.snkrdunk}
           />
+        </div>
+        <div className="order-2 sm:order-4">
+          <MoreMenu label="More for your items">
+            {MORE.map((m) => (
+              <Link key={m.href} role="menuitem" href={m.href} className={MENU_ITEM}>
+                <span className="block text-sm font-medium">{m.label}</span>
+                <span className="block text-xs text-zinc-500">{m.detail}</span>
+              </Link>
+            ))}
+            <a role="menuitem" href="/api/export/transactions" className={MENU_ITEM}>
+              <span className="block text-sm font-medium">Export CSV</span>
+              <span className="block text-xs text-zinc-500">Every buy and sell, for a spreadsheet</span>
+            </a>
+          </MoreMenu>
         </div>
       </div>
 

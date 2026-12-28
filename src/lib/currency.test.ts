@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   convertMinor,
   formatAmount,
+  formatCompactAmount,
   isSupportedCurrency,
   minorToDecimalString,
   parseAmount,
@@ -105,5 +106,20 @@ describe("isSupportedCurrency", () => {
   });
   it("rejects unsupported codes", () => {
     expect(isSupportedCurrency("XYZ")).toBe(false);
+  });
+});
+
+describe("formatCompactAmount", () => {
+  it("drops a trailing .0 for two-decimal currencies, the same in Node and in browsers", () => {
+    expect(formatCompactAmount(1_500_000, "USD")).toBe("$15K");
+    expect(formatCompactAmount(1_550_000, "USD")).toBe("$15.5K");
+    expect(formatCompactAmount(185_000_000, "USD")).toBe("$1.9M");
+    expect(formatCompactAmount(1_850, "USD")).toBe("$18.5");
+  });
+
+  it("is unchanged for zero-decimal currencies", () => {
+    expect(formatCompactAmount(2_940_000, "VND")).toBe("₫2.9M");
+    expect(formatCompactAmount(109_410_000, "VND")).toBe("₫109.4M");
+    expect(formatCompactAmount(109_000_000, "VND")).toBe("₫109M");
   });
 });

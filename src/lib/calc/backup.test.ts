@@ -73,6 +73,47 @@ describe("table list", () => {
   });
 });
 
+describe("coverage", () => {
+  // Every table must be a decision. A new table that holds something you typed belongs in the backup; one that can be
+  // fetched or rebuilt is listed here with why. (Crypto buys and sells were once missing: this is the test that would have caught it.)
+  const NOT_BACKED_UP: Record<string, string> = {
+    price_holds: "a reading waiting for a second look; read again on the next refresh",
+    price_comparisons: "US comparison prices, read again on demand",
+    fx_history: "past exchange rates, fetched again",
+    catalog_sets: "catalogue sync",
+    catalog_products: "catalogue sync",
+    catalog_prices: "catalogue sync",
+    catalog_set_daily: "catalogue sync",
+    catalog_set_top: "catalogue sync",
+    prompts: "pipeline settings, seeded with defaults",
+    youtube_sources: "pipeline: the channel list, short enough to add again",
+    youtube_videos: "pipeline crawl",
+    youtube_transcripts: "pipeline crawl",
+    youtube_insights: "pipeline crawl",
+    youtube_insight_mentions: "pipeline crawl",
+    crypto_price_history: "CoinGecko, fetched again",
+    crypto_history_meta: "bookkeeping for the above",
+    crypto_long_history: "Binance, fetched again",
+    crypto_long_meta: "bookkeeping for the above",
+  };
+  const all = (Object.values(schema) as unknown[])
+    .filter((x): x is PgTable => is(x, PgTable))
+    .map((t) => getTableConfig(t).name);
+
+  it("backs up every table, or says why not", () => {
+    const covered = new Set([...BACKUP_TABLES.map((t) => t.name), ...Object.keys(NOT_BACKED_UP)]);
+    expect(all.filter((n) => !covered.has(n))).toEqual([]);
+  });
+
+  it("has your crypto, coins first", () => {
+    const names = BACKUP_TABLES.map((t) => t.name);
+    for (const child of ["crypto_transactions", "crypto_watches", "crypto_targets", "crypto_plans"]) {
+      expect(names.indexOf("crypto_assets")).toBeGreaterThanOrEqual(0);
+      expect(names.indexOf("crypto_assets")).toBeLessThan(names.indexOf(child));
+    }
+  });
+});
+
 describe("columnsToRestore", () => {
   it("keeps columns in the file and in the database, in database order", () => {
     expect(

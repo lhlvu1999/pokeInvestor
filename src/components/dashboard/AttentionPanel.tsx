@@ -51,16 +51,19 @@ export function AttentionPanel({ items }: { items: AttentionItem[] }) {
                   className={`mt-1.5 size-2 rounded-full shrink-0 ${DOT[item.tone]}`}
                 />
                 <div className="min-w-0 flex-1">
-                  <div className="text-sm font-medium leading-snug">
+                  <div className="flex items-baseline justify-between gap-3 text-sm font-medium leading-snug">
                     {item.title}
+                    <span className="text-xs font-normal text-zinc-500 group-hover:text-zinc-900 dark:group-hover:text-zinc-100 whitespace-nowrap transition-colors">
+                      {item.cta} →
+                    </span>
                   </div>
-                  <div className="text-xs text-zinc-500 mt-0.5 leading-snug">
+                  <div
+                    className="text-xs text-zinc-500 mt-0.5 leading-snug line-clamp-2"
+                    title={item.detail}
+                  >
                     {item.detail}
                   </div>
                 </div>
-                <span className="text-xs text-zinc-500 group-hover:text-zinc-900 dark:group-hover:text-zinc-100 whitespace-nowrap mt-0.5 transition-colors">
-                  {item.cta} →
-                </span>
               </Link>
             </li>
           ))}

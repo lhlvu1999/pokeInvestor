@@ -303,9 +303,9 @@ export async function getAnalyticsData(
         capitalTiedUp += disp;
         itemsInStock += 1;
       }
-    } else if (ia.pendingQty > 0) {
-      itemsOnTheWay += 1;
     }
+    // Counted on its own: more of something you already hold can be on the way too.
+    if (ia.pendingQty > 0) itemsOnTheWay += 1;
   }
 
   const headline: HeadlineStats = {

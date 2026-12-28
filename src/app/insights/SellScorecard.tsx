@@ -33,7 +33,7 @@ export function SellScorecard({
             <tr>
               <th className="px-4 py-2 text-left font-medium">Item</th>
               <th className="px-4 py-2 text-right font-medium">Held</th>
-              <th className="px-4 py-2 text-right font-medium">Stock value</th>
+              <th className="px-4 py-2 text-right font-medium">Cost</th>
               <th
                 className="px-4 py-2 text-right font-medium"
                 title="Months since your first buy"

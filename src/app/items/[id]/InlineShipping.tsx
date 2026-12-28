@@ -81,7 +81,7 @@ export function InlineShipping({
           type="button"
           onClick={save}
           disabled={pending}
-          className="text-[10px] px-1.5 py-0.5 rounded bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900 disabled:opacity-50"
+          className="text-[10px] px-1.5 py-0.5 rounded bg-zinc-900 text-white dark:bg-accent dark:text-zinc-950 disabled:opacity-50"
         >
           {pending ? "..." : "Save"}
         </button>

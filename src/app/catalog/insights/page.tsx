@@ -93,7 +93,7 @@ export default async function InsightsPage({
   if (market.series.length === 0) {
     return (
       <div className="flex flex-col gap-5">
-        <h1 className="text-2xl font-semibold tracking-tight">Set insights</h1>
+        <h1 className="text-2xl font-semibold tracking-tight">Set trends</h1>
         <Card className="p-6 text-sm">
           <div className="font-medium">There is no history yet</div>
           <p className="mt-1 text-zinc-600 dark:text-zinc-300 max-w-prose">
@@ -163,7 +163,7 @@ export default async function InsightsPage({
   return (
     <div className="flex flex-col gap-5">
       <div>
-        <h1 className="text-2xl font-semibold tracking-tight">Set insights</h1>
+        <h1 className="text-2xl font-semibold tracking-tight">Set trends</h1>
         <p className="text-xs text-zinc-500 mt-1 max-w-prose leading-relaxed">
           How the market has moved, built from the daily catalogue history
           {market.asOf ? ` (through ${monthYear(market.asOf)})` : ""}. These

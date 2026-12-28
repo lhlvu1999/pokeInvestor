@@ -27,5 +27,6 @@ export function Money({
   }
   const formatted = formatAmount(amount, currency);
   const display = signed && amount > 0 ? `+${formatted}` : formatted;
-  return <span className={`${color} ${className}`.trim()}>{display}</span>;
+  // Never broken across lines: a lone "+" above its number reads as a mistake.
+  return <span className={`whitespace-nowrap ${color} ${className}`.trim()}>{display}</span>;
 }

@@ -11,10 +11,10 @@ export const SHORT_NAME = "PokeInvestor";
 const DESCRIPTION = "Track what you hold in Pokémon sealed products and graded cards.";
 
 /** The page and status-bar colours: the app's dark background, and its light one. */
-export const THEME_DARK = "#09090b";
-export const THEME_LIGHT = "#fafafa";
-/** The mark is the same orange the portfolio chart's value line uses. */
-export const MARK_COLOR = "#ff7a1a";
+export const THEME_DARK = "#0b0d12";
+export const THEME_LIGHT = "#f6f7fb";
+/** The mark is the same periwinkle the portfolio chart's value line uses in dark mode. */
+export const MARK_COLOR = "#7c8cff";
 
 /**
  * The icon sizes served at `/pwa-icon/<variant>`. 180 is the one iPhones use for the home

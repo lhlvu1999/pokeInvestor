@@ -393,7 +393,7 @@ function DrawerBody({
         <Link
           href={`/transactions/new?itemId=${data.id}&type=sell`}
           onClick={onNavigate}
-          className="inline-flex items-center justify-center rounded-md px-3 h-9 text-sm font-medium bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900 hover:opacity-90"
+          className="inline-flex items-center justify-center rounded-md px-3 h-9 text-sm font-medium bg-zinc-900 text-white dark:bg-accent dark:text-zinc-950 hover:opacity-90"
         >
           Log sell
         </Link>

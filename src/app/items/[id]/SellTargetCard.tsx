@@ -126,7 +126,7 @@ export function SellTargetCard({
           type="button"
           onClick={save}
           disabled={pending || !text.trim()}
-          className="h-10 px-4 rounded-md text-sm font-medium bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900 disabled:opacity-50"
+          className="h-10 px-4 rounded-md text-sm font-medium bg-zinc-900 text-white dark:bg-accent dark:text-zinc-950 disabled:opacity-50"
         >
           {targetCents != null ? "Change" : "Set target"}
         </button>
