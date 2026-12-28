@@ -3,6 +3,7 @@ import { DEFAULTS, runRefresh, withCooledDown, type RefreshSummary } from "@/lib
 import { listPriceRefreshTargets, refreshPricesForItems } from "./prices";
 import { summarizeWatchRun } from "@/lib/calc/watch_ask";
 import { refreshWatchAsks } from "./watch_asks";
+import { refreshCryptoPrices, type CryptoRefresh } from "./crypto";
 
 /**
  * The scheduled price refresh: the same thing the "Update all prices" button does
@@ -18,7 +19,7 @@ let running = false;
 export type WatchPass = ReturnType<typeof summarizeWatchRun> | { failed: string };
 
 export type ScheduledResult =
-  | { ok: true; summary: RefreshSummary; watch: WatchPass }
+  | { ok: true; summary: RefreshSummary; watch: WatchPass; crypto: CryptoRefresh }
   | { ok: false; status: 503 | 409; error: string };
 
 /** Reading the cards you only watch is small and comes first: the alerts job runs after. */
@@ -38,6 +39,8 @@ export async function runScheduledRefresh(): Promise<ScheduledResult> {
   running = true;
   try {
     const watch = await readWatchedCards();
+    // One CoinGecko request for every coin held or watched; never throws, never blocks the rest.
+    const crypto = await refreshCryptoPrices();
     const { eligible, onCooldown, tcg, snkrdunk } = await listPriceRefreshTargets(true);
 
     // Items the catalogue can price use TCGplayer's market price and need no eBay
@@ -66,7 +69,7 @@ export async function runScheduledRefresh(): Promise<ScheduledResult> {
     // The catalogue prices were still applied; the run is reported as failed so a
     // scheduler shows that the eBay part did not happen.
     const summary = ebayWhy ? { ...done, stopped: "error" as const, firstError: ebayWhy } : done;
-    return { ok: true, summary: withCooledDown(summary, onCooldown.length), watch };
+    return { ok: true, summary: withCooledDown(summary, onCooldown.length), watch, crypto };
   } finally {
     running = false;
   }

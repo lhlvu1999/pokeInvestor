@@ -322,4 +322,36 @@ export const SCHEMA_STATEMENTS: string[] = [
      ALTER TABLE price_comparisons ADD CONSTRAINT price_comparisons_one_owner
        CHECK ((item_id IS NULL) <> (watch_id IS NULL));
    EXCEPTION WHEN duplicate_object THEN null; END $$`,
+
+  // Crypto holdings and price watchlist (all US dollars).
+  `CREATE TABLE IF NOT EXISTS crypto_assets (
+     id text PRIMARY KEY,
+     symbol text NOT NULL,
+     name text NOT NULL,
+     price_usd double precision,
+     price_at timestamptz,
+     change_24h_pct double precision,
+     added_at timestamptz NOT NULL DEFAULT now()
+   )`,
+  `CREATE TABLE IF NOT EXISTS crypto_transactions (
+     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+     asset_id text NOT NULL REFERENCES crypto_assets(id) ON DELETE CASCADE,
+     type transaction_type NOT NULL,
+     quantity double precision NOT NULL,
+     total_cents bigint NOT NULL,
+     occurred_on date NOT NULL,
+     note text,
+     created_at timestamptz NOT NULL DEFAULT now()
+   )`,
+  `CREATE INDEX IF NOT EXISTS crypto_transactions_asset_idx ON crypto_transactions (asset_id, occurred_on)`,
+  `CREATE TABLE IF NOT EXISTS crypto_watches (
+     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+     asset_id text NOT NULL REFERENCES crypto_assets(id) ON DELETE CASCADE,
+     direction text NOT NULL,
+     target_usd double precision NOT NULL,
+     note text,
+     added_at timestamptz NOT NULL DEFAULT now(),
+     alerted_at timestamptz
+   )`,
+  `CREATE INDEX IF NOT EXISTS crypto_watches_asset_idx ON crypto_watches (asset_id)`,
 ];

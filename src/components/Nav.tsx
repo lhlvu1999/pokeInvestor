@@ -56,6 +56,11 @@ const SECTIONS: Section[] = [
         description: "Products you want to buy, with creator sentiment",
       },
       {
+        href: "/crypto",
+        label: "Crypto",
+        description: "Coins you hold and price targets you watch, in US dollars",
+      },
+      {
         href: "/offer",
         label: "Offer",
         description: "Price a block of stock for a buyer and mark it sold",
