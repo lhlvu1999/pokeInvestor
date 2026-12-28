@@ -3,12 +3,14 @@
 /**
  * A coin's price over 24h to 1y, with your average cost and price targets as reference
  * lines. Loads on demand (one CoinGecko request per coin and range, kept for 5 minutes).
+ * Point at the line, or press and slide a finger along it, to read the price at that moment
+ * and how far the latest price is from it.
  */
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type PointerEvent } from "react";
 import { getCoinHistory } from "@/lib/server/crypto_actions";
 import { formatUsdPrice } from "@/lib/calc/crypto";
-import { buildChart, nearestIndex, RANGES, type ChartLevel, type ChartPoint } from "@/lib/calc/crypto_chart";
+import { buildChart, changeSince, nearestIndex, RANGES, type ChartLevel, type ChartPoint } from "@/lib/calc/crypto_chart";
 import { pct, tone } from "./format";
 
 const W = 640;
@@ -63,18 +65,30 @@ export function PriceChart({
   const shown = chart ? chart.points[idx ?? chart.points.length - 1] : null;
   const up = chart ? chart.changePct >= 0 : true;
   const color = up ? "#10b981" : "#f43f5e";
+  const since = chart && shown && idx != null ? changeSince(shown, chart.last) : null;
+
+  function onPoint(e: PointerEvent<SVGSVGElement>) {
+    if (!chart) return;
+    const r = e.currentTarget.getBoundingClientRect();
+    setHover(nearestIndex(chart.xs, ((e.clientX - r.left) / r.width) * W));
+  }
 
   return (
     <div>
       <div className="flex items-start justify-between gap-3 flex-wrap">
         <div>
           <div className="text-2xl font-semibold tabular-nums">{shown ? formatUsdPrice(shown.price) : "—"}</div>
-          <div className="text-xs text-zinc-500 tabular-nums h-4">
-            {shown && chart && (
+          {/* Two lines are always kept free, so the chart does not jump when the second one appears. */}
+          <div className="text-xs leading-4 text-zinc-500 tabular-nums h-8">
+            {shown && chart && since == null && (
+              <span className={tone(chart.changePct * 100)}>{pct(chart.changePct)} over this range</span>
+            )}
+            {shown && chart && since != null && (
               <>
-                {idx != null ? when(shown.t, days) : (
-                  <span className={tone(chart.changePct)}>{pct(chart.changePct)} over this range</span>
-                )}
+                <div>{when(shown.t, days)}</div>
+                <div>
+                  <span className={`font-medium ${tone(since * 100)}`}>{pct(since)} since then</span> · now {formatUsdPrice(chart.last.price)}
+                </div>
               </>
             )}
           </div>
@@ -114,20 +128,19 @@ export function PriceChart({
         {chart && (
           <svg
             viewBox={`0 0 ${W} ${H}`}
-            className="w-full h-full touch-none"
+            className="w-full h-full touch-pan-y select-none"
             role="img"
             aria-label={`${symbol} price chart`}
-            onMouseMove={(e) => {
-              const r = e.currentTarget.getBoundingClientRect();
-              setHover(nearestIndex(chart.xs, ((e.clientX - r.left) / r.width) * W));
-            }}
-            onMouseLeave={() => setHover(null)}
+            onPointerDown={onPoint}
+            onPointerMove={onPoint}
+            onPointerLeave={() => setHover(null)}
+            onPointerCancel={() => setHover(null)}
           >
             <path d={chart.area} fill={color} opacity={0.08} />
             {chart.levels.map((l) => (
               <g key={`${l.kind}-${l.price}`}>
                 <line x1={0} x2={W} y1={l.y} y2={l.y} stroke={LEVEL_STYLE[l.kind]} strokeDasharray="5 4" strokeWidth={1} />
-                <text x={W - 4} y={l.y - 4} textAnchor="end" fontSize={11} fill={LEVEL_STYLE[l.kind]}>
+                <text x={W - 4} y={l.y < 16 ? l.y + 13 : l.y - 4} textAnchor="end" fontSize={11} fill={LEVEL_STYLE[l.kind]}>
                   {l.label} {formatUsdPrice(l.price)}
                 </text>
               </g>

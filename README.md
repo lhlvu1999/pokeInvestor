@@ -81,6 +81,7 @@ For a clean demo with sample Charizard / Pikachu data, use
 | `npm run db:migrate`                 | Apply pending migrations, then bring the schema fully up to date (the same idempotent statements as the admin page's "Sync schema") and verify it |
 | `npm run check:schema`               | List any table or column the code expects but the database lacks (read-only)                                                                      |
 | `npm run wifi`                       | Serve the app to the other devices on your Wi-Fi; needs a password (see Use it on your Wi-Fi) |
+| `npm run claude:login`               | Sign the app in to Claude for the "Ask Claude" boxes on the crypto pages (see Crypto)          |
 | `npm run backup`                     | Write a backup file to `~/PokeInvestorBackups` and keep the newest 30 (see Backups)                                                               |
 | `npm run refresh-prices`             | Refresh market prices for what you hold, without the web app (see Refreshing prices on a schedule)                                                |
 | `npm run smoke`                      | With the app running, visit every page and download and report any that fail (read-only)                                                          |
@@ -666,6 +667,8 @@ of your holdings, and a plan page for your own target mix and notes. Prices and 
 - **Rate limits.** CoinGecko without a key allows about 5 calls a minute, shared per internet address. A free
   Demo key allows about 100 a minute: create one at coingecko.com/en/api and set `COINGECKO_API_KEY`
   (in `.env`, and in Vercel's environment variables when deployed). Restart the app after setting it.
+- **Reading a price chart.** Point at the line, or press and slide a finger along it on a phone, to see the price at that
+  moment and how much the coin has moved from then to its latest price.
 - **Saved daily prices.** A year of daily prices per coin is kept in the database (`crypto_price_history`), so
   charts and analysis open without asking CoinGecko every time. Saved prices count as fresh for 3 hours; after
   that they are refreshed, a few coins a minute at most. If CoinGecko is rate-limiting, the saved prices are shown
@@ -683,6 +686,22 @@ of your holdings, and a plan page for your own target mix and notes. Prices and 
   come from Binance's free public market data (USDT pairs, a short verified list of major coins matched by CoinGecko id)
   and are kept in the database (`crypto_long_history`), then topped up every few hours. Binance refuses some countries; if
   your server is in one, the simulator says so. For tests, `BINANCE_API_BASE` points it elsewhere.
+- **Ask Claude.** The Simulator, Research and Compare pages have a box that explains their figures and answers follow-up
+  questions, and the Simulator and Compare can be filled in from a sentence ("$200 a month into Bitcoin for 4 years,
+  against buying dips"). It uses [Claude Code](https://code.claude.com/docs/en/setup) installed on the computer that runs the
+  app, on your own Claude plan, with no API key. Sign the app in once with `npm run claude:login`. It opens a private browser
+  window so that the page asks which account to use (on a computer your company manages it may still pick the company's), and
+  says which one it was. The sign-in is kept in `~/.poke-investor/claude`, apart from the one `claude` uses elsewhere on the
+  computer (`-- status` and `-- logout` also work).
+  - *What is sent:* your question, the page's figures, and how much of each coin you hold, what it cost and what it is worth.
+    "See what is sent" on the page shows the exact text. Single buys and sells, realized profit, price watches, notes and
+    your cards are not sent. Nothing you ask is saved by the app.
+  - *What it can do:* write text. Every tool is switched off, so it cannot open files, run commands or go online, and it
+    is not given the app's passwords or keys. It is told to explain and not to advise. Settings from a sentence are checked
+    against what the page accepts, and sums are worked out by the app.
+  - Anyone signed in to the app can use it, on your plan. It is hidden on Vercel, when Claude Code is not installed, and with
+    `ASSISTANT=off`. Another program such as Grok's `grok` command would be one more entry in `PROVIDERS` in
+    `src/lib/calc/assistant.ts`.
 - **Setting up.** New tables arrive with `npm run db:migrate` (or Admin -> Sync schema).
 
 ## Where market prices come from

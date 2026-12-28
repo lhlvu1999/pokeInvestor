@@ -3,10 +3,15 @@ export const dynamic = "force-dynamic";
 import type { ReactNode } from "react";
 import { Button, Card, Field, Select, TextInput } from "@/components/ui";
 import { pairFor, SIM_COIN_NAMES, SIM_COINS } from "@/lib/calc/binance";
-import { FREQUENCIES, HORIZONS, parseSimParams, sampleNote, SPREADS, TREND_MA_DAYS, type Outcomes, type SimQuery } from "@/lib/calc/crypto_sim";
+import { FREQUENCIES, HORIZONS, parseSimParams, sampleNote, SPREADS, TREND_MA_DAYS, type Outcomes, type SimParams, type SimQuery } from "@/lib/calc/crypto_sim";
 import { STRATEGY_INFO, STRATEGY_KEYS, type Backtest } from "@/lib/calc/crypto_strategies";
+import { assistantAvailable } from "@/lib/server/assistant";
+import { simFacts } from "@/lib/server/assistant_facts";
+import { rememberShown } from "@/lib/server/assistant_shown";
 import { runSimulation, type SimCoinRun, type StrategyRun } from "@/lib/server/crypto_sim";
 import { share, type Sensitivity } from "@/lib/calc/crypto_sim_analysis";
+import { AskClaude } from "../AskClaude";
+import { DescribeIt } from "../DescribeIt";
 import { SimExplorer } from "../SimExplorer";
 import { COMPARE_COLORS } from "../compareColors";
 import { CryptoHeader } from "../CryptoHeader";
@@ -53,12 +58,12 @@ function ResultRow({ name, label, b }: { name: string; label: string; b: Backtes
         {b.cashLeft > 0.005 && <div className="text-xs text-zinc-500">{money(b.cashLeft)} still cash</div>}
       </td>
       <td className={`px-4 py-3 text-right tabular-nums ${tone(b.profit)}`}>{signed(Math.round(b.profit * 100))}</td>
-      <td className={`px-4 py-3 text-right tabular-nums ${tone(b.returnPct)}`}>
+      <td className={`px-4 py-3 text-right tabular-nums ${tone(b.returnPct * 100)}`}>
         {pct(b.returnPct)}
         {b.annualized != null && <div className="text-xs text-zinc-500">{pct(b.annualized)} a year</div>}
       </td>
       <td className="px-4 py-3 text-right tabular-nums">
-        <span className={tone(b.lowest.pct)}>{pct(b.lowest.pct)}</span>
+        <span className={tone(b.lowest.pct * 100)}>{pct(b.lowest.pct)}</span>
         <div className="text-xs text-zinc-500">{when(b.lowest.t)}</div>
       </td>
       <td className="px-4 py-3 text-right tabular-nums">
@@ -133,7 +138,7 @@ function OutcomeCard({ label, days, o, first, last }: { label: string; days: num
           <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2 text-sm">
             <div>
               <dt className="text-xs text-zinc-500">Typical result</dt>
-              <dd className={`tabular-nums font-medium ${tone(o.median)}`}>{pct(o.median)}</dd>
+              <dd className={`tabular-nums font-medium ${tone(o.median * 100)}`}>{pct(o.median)}</dd>
             </div>
             <div>
               <dt className="text-xs text-zinc-500">Middle 80% of results</dt>
@@ -143,11 +148,11 @@ function OutcomeCard({ label, days, o, first, last }: { label: string; days: num
             </div>
             <div>
               <dt className="text-xs text-zinc-500">Best, from {month(o.best.startT)}</dt>
-              <dd className={`tabular-nums ${tone(o.best.pct)}`}>{pct(o.best.pct)}</dd>
+              <dd className={`tabular-nums ${tone(o.best.pct * 100)}`}>{pct(o.best.pct)}</dd>
             </div>
             <div>
               <dt className="text-xs text-zinc-500">Worst, from {month(o.worst.startT)}</dt>
-              <dd className={`tabular-nums ${tone(o.worst.pct)}`}>{pct(o.worst.pct)}</dd>
+              <dd className={`tabular-nums ${tone(o.worst.pct * 100)}`}>{pct(o.worst.pct)}</dd>
             </div>
             <div>
               <dt className="text-xs text-zinc-500">Ended in a loss</dt>
@@ -194,11 +199,11 @@ function Robustness({ s }: { s: Sensitivity }) {
                 {pct(r.p10)} to {pct(r.p90)}
                 <div className="text-xs text-zinc-500">median {pct(r.median)}</div>
               </td>
-              <td className={`px-4 py-3 text-right tabular-nums ${tone(r.best.pct)}`}>
+              <td className={`px-4 py-3 text-right tabular-nums ${tone(r.best.pct * 100)}`}>
                 {pct(r.best.pct)}
                 <div className="text-xs text-zinc-500">{month(r.best.startT)}</div>
               </td>
-              <td className={`px-4 py-3 text-right tabular-nums ${tone(r.worst.pct)}`}>
+              <td className={`px-4 py-3 text-right tabular-nums ${tone(r.worst.pct * 100)}`}>
                 {pct(r.worst.pct)}
                 <div className="text-xs text-zinc-500">{month(r.worst.startT)}</div>
               </td>
@@ -219,6 +224,25 @@ function Robustness({ s }: { s: Sensitivity }) {
   );
 }
 
+function settingsOf(p: SimParams): Record<string, string> {
+  const c = p.choices;
+  return {
+    coin: p.coin,
+    amount: String(p.budget),
+    horizon: p.horizon,
+    fee: String(p.feePct),
+    freq: c.freq,
+    spread: SPREADS.find((x) => x.months === c.spread)?.key ?? "all",
+    upfront: String(c.upfront),
+    dip: String(c.dipPct),
+    tranches: String(c.tranches),
+  };
+}
+
+const exportQuery = (p: SimParams) => new URLSearchParams(settingsOf(p)).toString();
+/** Every setting on this page, as an address query. */
+const settingsQuery = (p: SimParams) => new URLSearchParams({ ...settingsOf(p), f: "1", s: p.choices.keys.join(","), ...(p.compareBtc ? { btc: "1" } : {}) }).toString();
+
 export default async function CryptoSimulatePage({ searchParams }: { searchParams: Promise<SimQuery> }) {
   const params = parseSimParams(await searchParams, (id) => pairFor(id) != null);
   const r = await runSimulation(params);
@@ -226,109 +250,115 @@ export default async function CryptoSimulatePage({ searchParams }: { searchParam
 
   const ch = params.choices;
   const sel = "h-9 text-sm";
+  const settings = settingsQuery(params);
+  const ai = assistantAvailable();
   const form = (
-    <Card className="p-4">
-      <form method="get" action="/crypto/simulate" className="flex flex-col gap-4">
-        <input type="hidden" name="f" value="1" />
-        <div className="grid gap-3 sm:grid-cols-[1.4fr_1fr_1fr_8rem_auto] items-end">
-          <Field label="Coin" htmlFor="sim-coin">
-            <Select id="sim-coin" name="coin" defaultValue={params.coin}>
-              {SIM_COINS.map((id) => (
-                <option key={id} value={id}>
-                  {SIM_COIN_NAMES[id]}
-                </option>
-              ))}
-            </Select>
-          </Field>
-          <Field label="Total to invest (USD)" htmlFor="sim-amount">
-            <TextInput id="sim-amount" name="amount" inputMode="decimal" defaultValue={String(params.budget)} />
-          </Field>
-          <Field label="Look back" htmlFor="sim-horizon">
-            <Select id="sim-horizon" name="horizon" defaultValue={params.horizon}>
-              {HORIZONS.map((h) => (
-                <option key={h.key} value={h.key}>
-                  {h.label}
-                </option>
-              ))}
-            </Select>
-          </Field>
-          <Field label="Fee per trade (%)" htmlFor="sim-fee">
-            <TextInput id="sim-fee" name="fee" inputMode="decimal" defaultValue={String(params.feePct)} />
-          </Field>
-          <Button type="submit">Run</Button>
-        </div>
-
-        <fieldset>
-          <legend className="text-sm font-medium mb-2">Ways to buy (tick any to compare)</legend>
-          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-            {STRATEGY_KEYS.map((k) => (
-              <label key={k} className="flex gap-2.5 rounded-lg border border-zinc-200 dark:border-zinc-800 p-3 cursor-pointer has-[:checked]:border-accent has-[:checked]:bg-accent/5">
-                <input type="checkbox" name="s" value={k} defaultChecked={ch.keys.includes(k)} className="pi-checkbox mt-0.5 shrink-0" />
-                <span>
-                  <span className="block text-sm font-medium">{STRATEGY_INFO[k].name}</span>
-                  <span className="block text-xs text-zinc-500 leading-snug mt-0.5">
-                    {STRATEGY_INFO[k].blurb}
-                    {k === "trend" && ` The average is over ${TREND_MA_DAYS} days.`}
-                  </span>
-                </span>
-              </label>
-            ))}
+    <>
+      {ai && <DescribeIt page="simulate" label="Describe what to try" placeholder="$200 a month into Bitcoin for 4 years, against buying dips" />}
+      {/* Keyed by the settings, so the boxes show the new ones when a sentence fills them in. */}
+      <Card key={settings} className="p-4">
+        <form method="get" action="/crypto/simulate" className="flex flex-col gap-4">
+          <input type="hidden" name="f" value="1" />
+          <div className="grid gap-3 sm:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,8rem)_auto] items-end">
+            <Field label="Coin" htmlFor="sim-coin">
+              <Select id="sim-coin" name="coin" defaultValue={params.coin}>
+                {SIM_COINS.map((id) => (
+                  <option key={id} value={id}>
+                    {SIM_COIN_NAMES[id]}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            <Field label="Total to invest (USD)" htmlFor="sim-amount">
+              <TextInput id="sim-amount" name="amount" inputMode="decimal" defaultValue={String(params.budget)} />
+            </Field>
+            <Field label="Look back" htmlFor="sim-horizon">
+              <Select id="sim-horizon" name="horizon" defaultValue={params.horizon}>
+                {HORIZONS.map((h) => (
+                  <option key={h.key} value={h.key}>
+                    {h.label}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            <Field label="Fee per trade (%)" htmlFor="sim-fee">
+              <TextInput id="sim-fee" name="fee" inputMode="decimal" defaultValue={String(params.feePct)} />
+            </Field>
+            <Button type="submit">Run</Button>
           </div>
-        </fieldset>
 
-        <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-6 items-end">
-          <Field label="DCA and value averaging: how often" htmlFor="sim-freq">
-            <Select id="sim-freq" name="freq" defaultValue={ch.freq} className={sel}>
-              {FREQUENCIES.map((f) => (
-                <option key={f.key} value={f.key}>
-                  {f.label}
-                </option>
+          <fieldset>
+            <legend className="text-sm font-medium mb-2">Ways to buy (tick any to compare)</legend>
+            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+              {STRATEGY_KEYS.map((k) => (
+                <label key={k} className="flex gap-2.5 rounded-lg border border-zinc-200 dark:border-zinc-800 p-3 cursor-pointer has-[:checked]:border-accent has-[:checked]:bg-accent/5">
+                  <input type="checkbox" name="s" value={k} defaultChecked={ch.keys.includes(k)} className="pi-checkbox mt-0.5 shrink-0" />
+                  <span>
+                    <span className="block text-sm font-medium">{STRATEGY_INFO[k].name}</span>
+                    <span className="block text-xs text-zinc-500 leading-snug mt-0.5">
+                      {STRATEGY_INFO[k].blurb}
+                      {k === "trend" && ` The average is over ${TREND_MA_DAYS} days.`}
+                    </span>
+                  </span>
+                </label>
               ))}
-            </Select>
-          </Field>
-          <Field label="Spread the buying" htmlFor="sim-spread">
-            <Select id="sim-spread" name="spread" defaultValue={SPREADS.find((x) => x.months === ch.spread)?.key ?? "all"} className={sel}>
-              {SPREADS.map((x) => (
-                <option key={x.key} value={x.key}>
-                  {x.label}
-                </option>
-              ))}
-            </Select>
-          </Field>
-          <Field label="DCA: share bought on day one" htmlFor="sim-upfront">
-            <Select id="sim-upfront" name="upfront" defaultValue={String(ch.upfront)} className={sel}>
-              {[0, 25, 50].map((n) => (
-                <option key={n} value={n}>
-                  {n}%
-                </option>
-              ))}
-            </Select>
-          </Field>
-          <Field label="Dip: how far below the high" htmlFor="sim-dip">
-            <Select id="sim-dip" name="dip" defaultValue={String(ch.dipPct)} className={sel}>
-              {[10, 20, 30, 40].map((n) => (
-                <option key={n} value={n}>
-                  {n}% below
-                </option>
-              ))}
-            </Select>
-          </Field>
-          <Field label="Dip: parts to split into" htmlFor="sim-tranches">
-            <Select id="sim-tranches" name="tranches" defaultValue={String(ch.tranches)} className={sel}>
-              {[3, 5, 10].map((n) => (
-                <option key={n} value={n}>
-                  {n} parts
-                </option>
-              ))}
-            </Select>
-          </Field>
-          <label className="flex items-center gap-2 text-sm h-9">
-            <input type="checkbox" name="btc" value="1" defaultChecked={params.compareBtc} className="pi-checkbox shrink-0" />
-            Also run on Bitcoin
-          </label>
-        </div>
-      </form>
-    </Card>
+            </div>
+          </fieldset>
+
+          <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-6 items-end">
+            <Field label="DCA and value averaging: how often" htmlFor="sim-freq">
+              <Select id="sim-freq" name="freq" defaultValue={ch.freq} className={sel}>
+                {FREQUENCIES.map((f) => (
+                  <option key={f.key} value={f.key}>
+                    {f.label}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            <Field label="Spread the buying" htmlFor="sim-spread">
+              <Select id="sim-spread" name="spread" defaultValue={SPREADS.find((x) => x.months === ch.spread)?.key ?? "all"} className={sel}>
+                {SPREADS.map((x) => (
+                  <option key={x.key} value={x.key}>
+                    {x.label}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            <Field label="DCA: share bought on day one" htmlFor="sim-upfront">
+              <Select id="sim-upfront" name="upfront" defaultValue={String(ch.upfront)} className={sel}>
+                {[0, 25, 50].map((n) => (
+                  <option key={n} value={n}>
+                    {n}%
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            <Field label="Dip: how far below the high" htmlFor="sim-dip">
+              <Select id="sim-dip" name="dip" defaultValue={String(ch.dipPct)} className={sel}>
+                {[10, 20, 30, 40].map((n) => (
+                  <option key={n} value={n}>
+                    {n}% below
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            <Field label="Dip: parts to split into" htmlFor="sim-tranches">
+              <Select id="sim-tranches" name="tranches" defaultValue={String(ch.tranches)} className={sel}>
+                {[3, 5, 10].map((n) => (
+                  <option key={n} value={n}>
+                    {n} parts
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            <label className="flex items-center gap-2 text-sm h-9">
+              <input type="checkbox" name="btc" value="1" defaultChecked={params.compareBtc} className="pi-checkbox shrink-0" />
+              Also run on Bitcoin
+            </label>
+          </div>
+        </form>
+      </Card>
+    </>
   );
 
   const head = (
@@ -355,6 +385,7 @@ export default async function CryptoSimulatePage({ searchParams }: { searchParam
     );
   }
 
+  if (ai) rememberShown("simulate", settings, simFacts(r));
   const { coin, btc } = r;
   const first = coin.runs.find((x) => x.result)?.result;
   const startT = first?.startT;
@@ -363,17 +394,6 @@ export default async function CryptoSimulatePage({ searchParams }: { searchParam
     .map((x, n) => ({ id: x.label, label: x.label, color: COMPARE_COLORS[n % COMPARE_COLORS.length], points: x.result.points.map((p) => ({ t: p.t, v: p.value })) }));
   const horizonLabel = HORIZONS.find((h) => h.key === params.horizon)?.label.toLowerCase();
   const runs: { run: SimCoinRun; name: string }[] = [{ run: coin, name }, ...(btc ? [{ run: btc, name: "Bitcoin (BTC)" }] : [])];
-  const exportQuery = new URLSearchParams({
-    coin: params.coin,
-    amount: String(params.budget),
-    horizon: params.horizon,
-    fee: String(params.feePct),
-    freq: ch.freq,
-    spread: SPREADS.find((x) => x.months === ch.spread)?.key ?? "all",
-    upfront: String(ch.upfront),
-    dip: String(ch.dipPct),
-    tranches: String(ch.tranches),
-  }).toString();
 
   return (
     <div className="flex flex-col gap-8">
@@ -400,6 +420,15 @@ export default async function CryptoSimulatePage({ searchParams }: { searchParam
             ))}
           </ul>
         </Card>
+      )}
+
+      {ai && (
+        <AskClaude
+          key={settings}
+          page="simulate"
+          query={settings}
+          suggestions={["Explain these results simply", "Why did the ways of buying end up different?", "Was this result typical?", "What do these numbers not show?"]}
+        />
       )}
 
       <Section
@@ -439,7 +468,7 @@ export default async function CryptoSimulatePage({ searchParams }: { searchParam
         title="Explore any day"
         hint="Pick a day to see, for every way of buying, how much had been put in against what it was worth that day. The charts below follow the selected way of buying (click its column heading)."
       >
-        {r.explorer.length > 0 ? <SimExplorer runs={r.explorer} colors={COMPARE_COLORS} exportQuery={exportQuery} /> : <p className="text-sm text-zinc-500">Not enough history in this period to explore.</p>}
+        {r.explorer.length > 0 ? <SimExplorer runs={r.explorer} colors={COMPARE_COLORS} exportQuery={exportQuery(params)} /> : <p className="text-sm text-zinc-500">Not enough history in this period to explore.</p>}
       </Section>
 
       <Section

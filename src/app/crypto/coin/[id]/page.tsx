@@ -8,8 +8,12 @@ import { isCoinId } from "@/lib/calc/coingecko";
 import { formatQuantity, formatUsdPrice } from "@/lib/calc/crypto";
 import type { ChartLevel } from "@/lib/calc/crypto_chart";
 import { horizonLabel, reviewText } from "@/lib/calc/crypto_plan";
+import { assistantAvailable } from "@/lib/server/assistant";
+import { coinFacts } from "@/lib/server/assistant_facts";
+import { rememberShown } from "@/lib/server/assistant_shown";
 import { planFor } from "@/lib/server/crypto_plan";
 import { loadResearch } from "@/lib/server/crypto_research";
+import { AskClaude } from "../../AskClaude";
 import { PriceChart } from "../../PriceChart";
 import { compactCount, compactUsd, pct, signed, tone } from "../../format";
 
@@ -72,6 +76,9 @@ export default async function CoinResearchPage({ params }: { params: Promise<{ i
   }
 
   const { detail: d, metrics: m, mine } = r;
+  const ai = assistantAvailable();
+  const settings = new URLSearchParams({ id: d.id }).toString();
+  if (ai) rememberShown("coin", settings, coinFacts(r));
   // Your note is optional: if its table is not there yet (database not synced), show the page without it.
   const note = await planFor(d.id).catch(() => null);
   const q = `coin=${encodeURIComponent(d.id)}&symbol=${encodeURIComponent(d.symbol)}&name=${encodeURIComponent(d.name)}`;
@@ -125,6 +132,15 @@ export default async function CoinResearchPage({ params }: { params: Promise<{ i
       <Card className="p-5">
         <PriceChart coinId={d.id} symbol={d.symbol} levels={levels} initialDays={90} />
       </Card>
+
+      {ai && (
+        <AskClaude
+          key={d.id}
+          page="coin"
+          query={settings}
+          suggestions={["Explain these numbers simply", "What stands out here?", "How bumpy has it been?", ...(mine && mine.position.quantity > 0 ? ["How does my position look?"] : [])]}
+        />
+      )}
 
       {mine && (
         <Panel title="Your position">

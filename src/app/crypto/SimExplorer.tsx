@@ -215,7 +215,7 @@ export function SimExplorer({ runs, colors, exportQuery }: { runs: ExplorerRun[]
         return (
           <span>
             {formatUsdPrice(a)}
-            <span className={`block text-xs ${tone(f)}`}>price {pct(f)}</span>
+            <span className={`block text-xs ${tone(f * 100)}`}>price {pct(f)}</span>
           </span>
         );
       },
