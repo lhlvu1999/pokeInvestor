@@ -831,6 +831,36 @@ nothing more than start a refresh. With the login **off**, the app must also
 accept the scheduler's host name (`APP_ALLOWED_HOSTS`). Use https if the scheduler
 reaches the app over a network you don't control.
 
+## Starting pipeline jobs from the app
+
+**Config → Admin → Pipeline jobs** has a **Run now** button for each job the pipeline's web function
+accepts (sync the catalogue, find videos, fetch transcripts, extract insights, back-fill, watchlist
+alerts, weekly summary). It saves waiting for the schedule. Each job runs to the end before the button
+reports back (a few seconds to a few minutes; the pipeline's own limit is 5 minutes), and only one runs at
+a time.
+
+**On your own computer** there is nothing to set up: with no `PIPELINE_URL`, **Run now** runs the job as
+`uv run poke-pipeline <job>` from the `pipeline/` folder next to the app (it needs `uv` installed and the
+pipeline's own settings, such as `DATABASE_URL`, as for a terminal run) and shows the end of its output,
+including when it fails. The job name must be on the fixed list and no shell is involved. Local mode is
+off on Vercel, and `PIPELINE_LOCAL=off` turns it off anywhere else. Note that the jobs do real work
+(the catalogue sync and YouTube jobs write to your database, alerts post to your webhook), exactly as when
+run from a terminal.
+
+For a deployed pipeline, the app calls it over the web instead. It needs to know where the pipeline is. Set these where the **app** runs (both stay on the server and are
+never sent to the browser):
+
+```
+PIPELINE_URL=https://your-pipeline.vercel.app
+PIPELINE_CRON_SECRET=        # the same value as the pipeline project's CRON_SECRET
+```
+
+Until they are set the section says so and shows this. The browser only sends the job's name, which must
+be on the fixed list; the app adds the address and the secret itself, so the button cannot reach anywhere
+else or run anything else. Failures are explained in plain words (wrong secret, unknown job, the job failed,
+timed out, unreachable) without echoing what the pipeline sent back. On your own computer the pipeline is
+a command, not a web address, so run a job there with `cd pipeline && uv run poke-pipeline <job>`.
+
 ## Deploying on Vercel
 
 Two Vercel projects from this repo, plus a hosted Postgres. Argo is not used there:

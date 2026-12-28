@@ -181,7 +181,7 @@ const SECTIONS: Section[] = [
       {
         href: "/admin",
         label: "Admin",
-        description: "Pipeline prompts, mentions and maintenance",
+        description: "Pipeline jobs, prompts, mentions and maintenance",
       },
     ],
   },
