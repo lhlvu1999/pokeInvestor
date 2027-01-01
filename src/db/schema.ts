@@ -1075,6 +1075,8 @@ export const cryptoTransactions = pgTable(
     quantity: doublePrecision("quantity").notNull(),
     /** What you paid (buy, fees included) or received (sell, net of fees), in US cents. */
     totalCents: bigint("total_cents", { mode: "number" }).notNull(),
+    /** The price per coin as you typed it; null when you typed the total. Only for showing: the total is what counts. */
+    priceUsd: doublePrecision("price_usd"),
     occurredOn: date("occurred_on").notNull(),
     note: text("note"),
     createdAt: timestamp("created_at", { withTimezone: true })

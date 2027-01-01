@@ -1,8 +1,8 @@
 "use server";
 
 /**
- * Server actions for the Crypto page: find a coin, log a buy or sell, delete one,
- * add or remove a price watch, refresh prices. Everything is in US dollars.
+ * Server actions for the Crypto page: find a coin, log a buy or sell, change or delete
+ * one, add or remove a price watch, refresh prices. Everything is in US dollars.
  */
 
 import { revalidatePath } from "next/cache";
@@ -13,7 +13,7 @@ import { cryptoTransactions, cryptoWatches } from "@/db/schema";
 import { isCoinId, type CoinHit } from "@/lib/calc/coingecko";
 import { CoinGeckoError, fetchHistory, searchCoins } from "@/lib/coingecko";
 import type { ChartPoint } from "@/lib/calc/crypto_chart";
-import { parseAmountLoose } from "@/lib/currency";
+import { readTrade } from "@/lib/calc/crypto_trade";
 import type { ActionResult } from "./items";
 import { primeAssetPrice, refreshCryptoPrices, type CryptoRefresh } from "./crypto";
 import { ensureAsset } from "./crypto_assets";
@@ -52,47 +52,61 @@ const txSchema = z.object({
   ...coin,
   type: z.enum(["buy", "sell"]),
   quantity: z.string(),
-  /** Total US dollars paid (fees included) or received (net of fees). */
-  amount: z.string(),
+  /** Whether `money` is US dollars for one coin, or in all: paid (fees included) or received (net of fees). */
+  basis: z.enum(["price", "total"]),
+  money: z.string(),
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Pick a date."),
   note: z.string().trim().max(500).optional(),
 });
 
-export async function addCryptoTransaction(
-  input: z.input<typeof txSchema>,
-): Promise<ActionResult<{ id: string }>> {
+type TxInput = z.input<typeof txSchema>;
+
+/** The furthest date it can be anywhere: the server may not be in your time zone, and your today is not its future. */
+const latestToday = () => new Date(Date.now() + 14 * 3_600_000).toISOString().slice(0, 10);
+
+/** Check what the form sent, for a new trade and for a changed one alike. */
+function readTx(input: TxInput) {
   const parsed = txSchema.safeParse(input);
-  if (!parsed.success) return { ok: false, error: first(parsed.error) };
+  if (!parsed.success) return { ok: false as const, error: first(parsed.error) };
   const d = parsed.data;
+  const read = readTrade(d);
+  if (!read.ok) return read;
+  if (d.date > latestToday()) return { ok: false as const, error: "That date is in the future." };
+  return { ok: true as const, d, values: { assetId: d.coinId, type: d.type, ...read.trade, occurredOn: d.date } };
+}
 
-  const quantity = positive(d.quantity, "Quantity");
-  if (typeof quantity === "string") return { ok: false, error: quantity };
-  let totalCents: number;
-  try {
-    totalCents = parseAmountLoose(d.amount, "USD");
-  } catch {
-    return { ok: false, error: "Amount must be US dollars, like 1250.00." };
-  }
-  if (!(totalCents > 0)) return { ok: false, error: "Amount must be above zero." };
-  if (d.date > new Date().toISOString().slice(0, 10)) {
-    return { ok: false, error: "That date is in the future." };
-  }
-
-  const created = await ensureAsset(d);
+export async function addCryptoTransaction(input: TxInput): Promise<ActionResult<{ id: string }>> {
+  const tx = readTx(input);
+  if (!tx.ok) return tx;
+  const created = await ensureAsset(tx.d);
   const [row] = await db
     .insert(cryptoTransactions)
-    .values({
-      assetId: d.coinId,
-      type: d.type,
-      quantity,
-      totalCents,
-      occurredOn: d.date,
-      note: d.note || null,
-    })
+    .values({ ...tx.values, note: tx.d.note || null })
     .returning({ id: cryptoTransactions.id });
-  if (created) await primeAssetPrice(d.coinId);
+  if (created) await primeAssetPrice(tx.d.coinId);
   revalidatePath(PATH);
   return { ok: true, data: { id: row.id } };
+}
+
+/** Replace what was logged for one buy or sell. Its note stays unless a new one is sent. */
+export async function updateCryptoTransaction(id: string, input: TxInput): Promise<ActionResult<{ id: string }>> {
+  const gone = { ok: false as const, error: "That buy or sell is no longer there. Reload the page." };
+  if (!z.string().uuid().safeParse(id).success) return gone;
+  const tx = readTx(input);
+  if (!tx.ok) return tx;
+  const same = eq(cryptoTransactions.id, id);
+  // Looked up first, so that changing a deleted trade does not leave a new coin behind.
+  if ((await db.select({ id: cryptoTransactions.id }).from(cryptoTransactions).where(same)).length === 0) return gone;
+  const created = await ensureAsset(tx.d);
+  const rows = await db
+    .update(cryptoTransactions)
+    .set({ ...tx.values, ...(tx.d.note === undefined ? {} : { note: tx.d.note || null }) })
+    .where(same)
+    .returning({ id: cryptoTransactions.id });
+  if (rows.length === 0) return gone;
+  if (created) await primeAssetPrice(tx.d.coinId);
+  revalidatePath(PATH);
+  return { ok: true, data: { id } };
 }
 
 export async function deleteCryptoTransaction(id: string): Promise<ActionResult<null>> {

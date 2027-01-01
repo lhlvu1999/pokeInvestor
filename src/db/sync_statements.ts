@@ -344,6 +344,7 @@ export const SCHEMA_STATEMENTS: string[] = [
      created_at timestamptz NOT NULL DEFAULT now()
    )`,
   `CREATE INDEX IF NOT EXISTS crypto_transactions_asset_idx ON crypto_transactions (asset_id, occurred_on)`,
+  `ALTER TABLE crypto_transactions ADD COLUMN IF NOT EXISTS price_usd double precision`,
   `CREATE TABLE IF NOT EXISTS crypto_watches (
      id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
      asset_id text NOT NULL REFERENCES crypto_assets(id) ON DELETE CASCADE,

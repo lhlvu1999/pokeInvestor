@@ -664,6 +664,9 @@ chart (also on the dashboard), a market overview, a research page and a comparis
 of your holdings, and a plan page for your own target mix and notes. Prices and history come from
 [CoinGecko](https://www.coingecko.com/en/api). Nothing there is advice; it describes what you hold and have done.
 
+- **Logging a buy or sell.** Enter how many coins, and either the price per coin or the total; the other is worked out as you
+  type. A price leaves fees out, so enter the total when you want them counted. **Edit** on a row changes anything about it,
+  the coin included. Write decimals with a point (0.5): a decimal comma is refused rather than read as a bigger number.
 - **Rate limits.** CoinGecko without a key allows about 5 calls a minute, shared per internet address. A free
   Demo key allows about 100 a minute: create one at coingecko.com/en/api and set `COINGECKO_API_KEY`
   (in `.env`, and in Vercel's environment variables when deployed). Restart the app after setting it.
