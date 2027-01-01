@@ -42,9 +42,20 @@ describe("how Claude is started", () => {
     expect(env.CLAUDE_CONFIG_DIR).toBe("/h/.poke-investor/claude");
   });
   it("is off on Vercel and when told to be", () => {
-    expect(assistantOff({})).toBe(false);
-    expect(assistantOff({ VERCEL: "1" })).toBe(true);
-    expect(assistantOff({ ASSISTANT: " Off " })).toBe(true);
+    expect(assistantOff(claude, {})).toBe(false);
+    expect(assistantOff(claude, { VERCEL: "1", ASSISTANT_CLAUDE_KEY: "k" })).toBe(true);
+    expect(assistantOff(claude, { ASSISTANT: " Off ", ASSISTANT_CLAUDE_KEY: "k" })).toBe(true);
+  });
+  it("with ASSISTANT=key is off until there is a key", () => {
+    expect(assistantOff(claude, { ASSISTANT: "key" })).toBe(true);
+    expect(assistantOff(claude, { ASSISTANT: "key", ASSISTANT_CLAUDE_KEY: "  " })).toBe(true);
+    expect(assistantOff(claude, { ASSISTANT: "key", ANTHROPIC_API_KEY: "someone else's" })).toBe(true);
+    expect(assistantOff(claude, { ASSISTANT: "Key", ASSISTANT_CLAUDE_KEY: "k" })).toBe(false);
+  });
+  it("gets your API key under the name it knows, and never one set for other programs", () => {
+    expect(childEnv(claude, { ASSISTANT_CLAUDE_KEY: " mine " }, "/f").ANTHROPIC_API_KEY).toBe("mine");
+    expect(childEnv(claude, { ANTHROPIC_API_KEY: "someone else's" }, "/f")).not.toHaveProperty("ANTHROPIC_API_KEY");
+    expect(childEnv(claude, { ASSISTANT_CLAUDE_KEY: "" }, "/f")).not.toHaveProperty("ANTHROPIC_API_KEY");
   });
   it("looks for the program in absolute folders only, or exactly where told", () => {
     expect(commandCandidates(claude, { PATH: "/a:.:b:/a", HOME: "/h" })).toEqual(["/a/claude", "/h/.local/bin/claude", "/opt/homebrew/bin/claude", "/usr/local/bin/claude"]);
@@ -74,8 +85,17 @@ describe("reading Claude's output", () => {
   it("tells signed out, over the limit and busy apart", () => {
     expect(claudeProblem("authentication_failed", "x").problem).toBe("signed-out");
     expect(claudeProblem(null, "Failed to authenticate: OAuth session expired and could not be refreshed").problem).toBe("signed-out");
-    expect(claudeProblem(null, "You've hit your session limit · resets 3pm")).toEqual({ problem: "limit", message: "Your Claude plan's limit has been reached for now. You've hit your session limit · resets 3pm" });
+    expect(claudeProblem(null, "You've hit your session limit · resets 3pm")).toEqual({ problem: "limit", message: "Your Claude limit has been reached for now. You've hit your session limit · resets 3pm" });
     expect(claudeProblem("overloaded", "").problem).toBe("busy");
+  });
+  it("tells a refused key and an empty account apart from being signed out", () => {
+    // The first is what Claude Code 2.1 says, word for word.
+    expect(line({ type: "result", subtype: "success", is_error: true, api_error_status: 401, result: "Invalid API key · Fix external API key" })).toMatchObject({ kind: "error", problem: "bad-key" });
+    expect(claudeProblem("authentication_failed", "API key has been disabled").problem).toBe("bad-key");
+    expect(claudeProblem(null, "Credit balance is too low")).toMatchObject({ problem: "limit", message: expect.stringMatching(/out of credit/) });
+    expect(claudeProblem(null, "Not logged in · Please run /login").problem).toBe("signed-out");
+  });
+  it("says something even when Claude does not", () => {
     expect(claudeProblem(null, "")).toEqual({ problem: "other", message: "Claude could not answer." });
   });
 });

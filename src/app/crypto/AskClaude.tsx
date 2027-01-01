@@ -126,7 +126,7 @@ export function AskClaude({ page, query, suggestions }: { page: AssistantPage; /
           <h2 className="text-sm font-semibold">Ask Claude about this page</h2>
           <p className="text-xs text-zinc-500 mt-0.5 max-w-2xl">
             It explains the figures here and does not advise. It can be wrong, so trust the page over the answer. Your question, these figures and your crypto holdings go to the Claude
-            account this app is signed in to.
+            account this app is set up with.
           </p>
         </div>
         <button type="button" onClick={showSent} aria-expanded={sent.open} className="text-xs text-zinc-500 underline underline-offset-2 hover:text-zinc-900 dark:hover:text-zinc-100">

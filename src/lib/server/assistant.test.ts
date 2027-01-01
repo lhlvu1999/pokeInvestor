@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -58,6 +58,8 @@ beforeEach(() => {
   delete process.env.VERCEL;
   delete process.env.ASSISTANT;
   delete process.env.ASSISTANT_MODEL;
+  delete process.env.ASSISTANT_CLAUDE_KEY;
+  delete process.env.ANTHROPIC_API_KEY;
 });
 afterAll(() => {
   process.env = saved;
@@ -80,6 +82,24 @@ describe("asking", () => {
     expect(s.cwd.endsWith("/.poke-investor/run")).toBe(true);
     expect(s.env.CLAUDE_CONFIG_DIR).toBe(path.join(home, ".poke-investor/claude"));
     expect(s.env.DATABASE_URL).toBeUndefined();
+  });
+  it("answers on your API key when there is one, out of sight of the command line", async () => {
+    process.env.ASSISTANT_CLAUDE_KEY = "made-up-key";
+    await all(ask("claude", { system: "S", text: "hello" }));
+    expect(seen().env.ANTHROPIC_API_KEY).toBe("made-up-key");
+    expect(seen().env.ASSISTANT_CLAUDE_KEY).toBeUndefined();
+    expect(seen().args.join(" ")).not.toContain("made-up-key");
+  });
+  it("with ASSISTANT=key never starts without a key, whoever is signed in", async () => {
+    process.env.ASSISTANT = "key";
+    process.env.ANTHROPIC_API_KEY = "set for something else";
+    unlinkSync(path.join(home, "seen.json"));
+    expect(assistantAvailable()).toBe(false);
+    expect(await all(ask("claude", { system: "S", text: "hello" }))).toMatchObject([{ kind: "error", problem: "missing" }]);
+    expect(existsSync(path.join(home, "seen.json"))).toBe(false);
+    process.env.ASSISTANT_CLAUDE_KEY = "made-up-key";
+    expect(assistantAvailable()).toBe(true);
+    expect((await all(ask("claude", { system: "S", text: "hello" }))).at(-1)).toMatchObject({ kind: "done" });
   });
   it("returns data, or the reason there is none", async () => {
     expect(await askForData("claude", { system: "S", text: "data", schema: {} })).toEqual({ ok: true, data: { coin: "bitcoin" } });

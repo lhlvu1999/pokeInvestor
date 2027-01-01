@@ -41,8 +41,8 @@ export function assistantCommand(id: AssistantId): string | null {
   return null;
 }
 
-/** Whether to show the assistant at all: this is your own computer and the program is installed. */
-export const assistantAvailable = (id: AssistantId = "claude"): boolean => !assistantOff(process.env) && assistantCommand(id) != null;
+/** Whether to show the assistant at all: this is your own computer, the program is installed and it is not switched off. */
+export const assistantAvailable = (id: AssistantId = "claude"): boolean => !assistantOff(provider(id), process.env) && assistantCommand(id) != null;
 
 let running = 0;
 
@@ -56,7 +56,7 @@ const failed = (problem: Problem, message: string): Reading => ({ kind: "error",
  */
 export async function* ask(id: AssistantId, input: AskInput, signal?: AbortSignal): AsyncGenerator<Reading> {
   const p = provider(id);
-  const command = assistantOff(process.env) ? null : assistantCommand(id);
+  const command = assistantOff(p, process.env) ? null : assistantCommand(id);
   if (!command) return yield failed("missing", `${p.label} is not installed on the computer that runs this app.`);
   if (running >= MAX_RUNNING) return yield failed("busy", `${p.label} is already answering. Wait for that to finish, or stop it.`);
   if (signal?.aborted) return;

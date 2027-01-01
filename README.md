@@ -48,7 +48,7 @@ What is in it, by area:
 
 ## Prerequisites
 
-- Node.js 20+
+- Node.js 22.9+
 - Docker Desktop (Windows: enable WSL 2 during install)
 
 ## First-time setup
@@ -692,17 +692,21 @@ of your holdings, and a plan page for your own target mix and notes. Prices and 
 - **Ask Claude.** The Simulator, Research and Compare pages have a box that explains their figures and answers follow-up
   questions, and the Simulator and Compare can be filled in from a sentence ("$200 a month into Bitcoin for 4 years,
   against buying dips"). It uses [Claude Code](https://code.claude.com/docs/en/setup) installed on the computer that runs the
-  app, on your own Claude plan, with no API key. Sign the app in once with `npm run claude:login`. It opens a private browser
+  app, on your own Claude plan or an API key. Sign the app in once with `npm run claude:login`. It opens a private browser
   window so that the page asks which account to use (on a computer your company manages it may still pick the company's), and
   says which one it was. The sign-in is kept in `~/.poke-investor/claude`, apart from the one `claude` uses elsewhere on the
   computer (`-- status` and `-- logout` also work).
+  - *With an API key instead:* create one in the [Claude Console](https://platform.claude.com/settings/keys), set
+    `ASSISTANT_CLAUDE_KEY` in `.env` and restart the app. You pay per question, and the key is used even when the app is
+    signed in. `ASSISTANT=key` goes further: the boxes show only while a key is set, so a signed-in account is never used.
+    A key set for other programs as `ANTHROPIC_API_KEY` is ignored.
   - *What is sent:* your question, the page's figures, and how much of each coin you hold, what it cost and what it is worth.
     "See what is sent" on the page shows the exact text. Single buys and sells, realized profit, price watches, notes and
     your cards are not sent. Nothing you ask is saved by the app.
   - *What it can do:* write text. Every tool is switched off, so it cannot open files, run commands or go online, and it
-    is not given the app's passwords or keys. It is told to explain and not to advise. Settings from a sentence are checked
+    is not given the app's passwords or other keys. It is told to explain and not to advise. Settings from a sentence are checked
     against what the page accepts, and sums are worked out by the app.
-  - Anyone signed in to the app can use it, on your plan. It is hidden on Vercel, when Claude Code is not installed, and with
+  - Anyone signed in to the app can use it, on your plan or key. It is hidden on Vercel, when Claude Code is not installed, and with
     `ASSISTANT=off`. Another program such as Grok's `grok` command would be one more entry in `PROVIDERS` in
     `src/lib/calc/assistant.ts`.
 - **Setting up.** New tables arrive with `npm run db:migrate` (or Admin -> Sync schema).

@@ -11,7 +11,7 @@
  */
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
-import { childEnv, PROVIDERS, signedInAs } from "../src/lib/calc/assistant";
+import { assistantKey, childEnv, PROVIDERS, signedInAs } from "../src/lib/calc/assistant";
 import { assistantCommand, assistantFolders } from "../src/lib/server/assistant";
 
 const what = process.argv[2] ?? "login";
@@ -26,7 +26,11 @@ if (!command) {
 }
 if (what === "login") console.log("Signing this app in to Claude. Pick the account you want your crypto questions to go to.\n");
 const folders = assistantFolders("claude");
-const options = { cwd: folders.run, env: childEnv(PROVIDERS.claude, process.env, folders.signIn) as NodeJS.ProcessEnv };
+// This is about the sign-in only, so the API key is left out: with it, Claude would report on the key instead.
+const { keyVar } = PROVIDERS.claude;
+const options = { cwd: folders.run, env: childEnv(PROVIDERS.claude, { ...process.env, [keyVar]: undefined }, folders.signIn) as NodeJS.ProcessEnv };
+if (assistantKey(PROVIDERS.claude, process.env)) console.error(`Note: .env has an API key (${keyVar}), so the app uses that and not this sign-in.\n`);
+else if (process.env.ASSISTANT?.trim().toLowerCase() === "key") console.error(`Note: .env says ASSISTANT=key, so the app waits for an API key (${keyVar}) and does not use this sign-in.\n`);
 
 // The everyday browser may be signed in to a work account, and then the page takes that one without asking.
 const privateWindow = join(__dirname, "open-private.sh");

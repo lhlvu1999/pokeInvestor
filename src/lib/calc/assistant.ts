@@ -2,9 +2,9 @@
  * The AI assistant's rules, without running anything: which command answers, what it may do, what it is told, and how
  * its output is read. `lib/server/assistant.ts` starts the program; a test can check everything here.
  *
- * The assistant is a program installed and signed in on the computer that runs the app (Claude Code today), so there
- * is no API key and nothing to pay per question beyond that plan. It is started with every tool switched off: it can
- * read the text it is given and write an answer, and cannot open files, run commands or go online by itself.
+ * The assistant is a program installed on the computer that runs the app (Claude Code today). It answers on the plan it
+ * is signed in to, or on an API key from `.env`, which is paid per question. It is started with every tool switched
+ * off: it can read the text it is given and write an answer, and cannot open files, run commands or go online by itself.
  */
 
 import path from "node:path";
@@ -15,7 +15,7 @@ export const isAssistantPage = (v: unknown): v is AssistantPage => v === "simula
 export type ChatTurn = { role: "user" | "assistant"; content: string };
 
 /** What went wrong, so the page can say what to do about it. */
-export type Problem = "signed-out" | "missing" | "limit" | "busy" | "timeout" | "other";
+export type Problem = "signed-out" | "bad-key" | "missing" | "limit" | "busy" | "timeout" | "other";
 
 /** One thing read from the program's output. */
 export type Reading = { kind: "text"; text: string } | { kind: "done"; text: string; data: unknown } | { kind: "error"; problem: Problem; message: string };
@@ -33,6 +33,9 @@ export type Provider = {
   command: string;
   /** Environment variable that names the program's full path. */
   pathVar: string;
+  /** Environment variable that holds your API key for it, and the name the program itself knows that key by. */
+  keyVar: string;
+  keyName: string;
   /** The folder its sign-in is kept in, under the app's own folder. */
   folder: string;
   defaultModel: string;
@@ -68,11 +71,18 @@ function claudeArgs({ system, model, schema }: Ask): string[] {
 /** Sort an error from Claude into something the page can act on. */
 export function claudeProblem(code: string | null, message: string): { problem: Problem; message: string } {
   const text = `${code ?? ""} ${message}`.toLowerCase();
+  // Before "signed out": a refused key is an authentication failure too, but signing in would not mend it.
+  if (/(invalid|disabled|expired|revoked).{0,12}api[ -]key|api[ -]key.{0,20}(invalid|disabled|expired|revoked)/.test(text)) {
+    return { problem: "bad-key", message: "Claude did not accept the API key. Check ASSISTANT_CLAUDE_KEY in the app's .env file, then restart the app." };
+  }
+  if (/credit balance/.test(text)) {
+    return { problem: "limit", message: "The Claude account this API key belongs to is out of credit. Add some at platform.claude.com, then ask again." };
+  }
   if (/authentication_failed|oauth|not logged in|\/login|failed to authenticate|401/.test(text)) {
     return { problem: "signed-out", message: "Claude is not signed in for this app." };
   }
   if (/rate_limit|usage limit|session limit|weekly limit|hit your|429/.test(text)) {
-    return { problem: "limit", message: `Your Claude plan's limit has been reached for now. ${message}`.trim() };
+    return { problem: "limit", message: `Your Claude limit has been reached for now. ${message}`.trim() };
   }
   if (/overloaded|529|server_error/.test(text)) return { problem: "busy", message: "Claude is busy. Try again in a minute." };
   return { problem: "other", message: message.trim().slice(0, 300) || "Claude could not answer." };
@@ -106,6 +116,9 @@ export const PROVIDERS = {
     label: "Claude",
     command: "claude",
     pathVar: "ASSISTANT_CLAUDE_PATH",
+    // Not ANTHROPIC_API_KEY: one set on this computer for something else (work, say) must not be used by accident.
+    keyVar: "ASSISTANT_CLAUDE_KEY",
+    keyName: "ANTHROPIC_API_KEY",
     folder: "claude",
     defaultModel: "sonnet",
     args: claudeArgs,
@@ -118,8 +131,17 @@ export const PROVIDERS = {
 
 // ── Starting it ────────────────────────────────────────────────────────────
 
-/** The assistant runs a program on this computer, so it is off on Vercel, and when ASSISTANT=off. */
-export const assistantOff = (env: Env): boolean => (env.VERCEL ?? "") !== "" || (env.ASSISTANT ?? "").trim().toLowerCase() === "off";
+/** The API key to answer on, or null to use the program's own sign-in. */
+export const assistantKey = (p: Provider, env: Env): string | null => env[p.keyVar]?.trim() || null;
+
+/**
+ * The assistant runs a program on this computer, so it is off on Vercel, and when ASSISTANT=off. ASSISTANT=key means
+ * an API key or nothing: without one it is off, so it can never fall back to an account the program is signed in to.
+ */
+export function assistantOff(p: Provider, env: Env): boolean {
+  const mode = (env.ASSISTANT ?? "").trim().toLowerCase();
+  return (env.VERCEL ?? "") !== "" || mode === "off" || (mode === "key" && assistantKey(p, env) == null);
+}
 
 /** Where to look for the program: the path you set, then PATH, then where installers usually put it. */
 export function commandCandidates(p: Provider, env: Env): string[] {
@@ -132,14 +154,18 @@ export function commandCandidates(p: Provider, env: Env): string[] {
 
 const PASS_ON = ["HOME", "USER", "LOGNAME", "PATH", "LANG", "LC_ALL", "TMPDIR", "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "NODE_EXTRA_CA_CERTS"];
 
-/** Only what the program needs. The app's own secrets (database address, password, other keys) are not passed on. */
+/**
+ * Only what the program needs, with its own API key when you set one (it then uses that and not its sign-in). The
+ * app's other secrets (database address, password, other keys) are not passed on.
+ */
 export function childEnv(p: Provider, env: Env, folder: string): Record<string, string> {
   const out: Record<string, string> = {};
   for (const k of PASS_ON) {
     const v = env[k];
     if (v) out[k] = v;
   }
-  return { ...out, ...p.env(folder) };
+  const key = assistantKey(p, env);
+  return { ...out, ...p.env(folder), ...(key ? { [p.keyName]: key } : {}) };
 }
 
 /** The account in the output of `claude auth status`, and whether it belongs to a company; null when signed out. */
