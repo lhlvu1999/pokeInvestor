@@ -449,6 +449,43 @@ PriceCharting token. A test fails when a new table is neither backed up nor list
 Backups made before crypto was added restore as before; they have no crypto in them. A copy of your finances is a file you should
 keep somewhere only you can read; do not put it in the project or share it.
 
+## Moving to another computer
+
+Your records move in a backup file; the app itself comes from GitHub.
+
+**On the old computer**
+
+1. Save a backup in a new folder: `npm run backup -- --dir ~/Desktop/poke-move`. A backup in the usual folder would
+   replace one made earlier the same day; this one leaves them alone.
+2. Copy that folder to the new computer yourself (AirDrop, a USB stick). It holds your finances: do not email it or put it in
+   the project.
+
+**On the new computer**
+
+3. Install [Node.js](https://nodejs.org) 22.9 or later, [Git](https://git-scm.com/downloads) and
+   [Docker Desktop](https://www.docker.com/products/docker-desktop/), and start Docker Desktop.
+4. Get the app and set it up:
+
+   ```bash
+   git clone https://github.com/lhlvu1999/pokeInvestor.git
+   cd pokeInvestor
+   npm install
+   npm run setup
+   ```
+
+5. Open `.env` and fill in what you use: `APP_PASSWORD` for the login, and the eBay and AI keys. Copy the values from the old
+   `.env`, but leave behind any key that belongs to an employer. Leave `DATABASE_URL` as it is. If `OPENAI_BASE_URL` points
+   to `localhost:11434`, your AI features run on Ollama, which has to be installed there too (see `pipeline/README.md`).
+6. Start it with `npm run dev`, open <http://localhost:3000/settings>, choose the backup file under **Restore from
+   a backup**, check the numbers it shows, and type RESTORE to confirm.
+7. Compare a few totals with the old computer before you stop using it there. From then on, add trades in one place only: the two
+   copies do not update each other.
+8. For everyday use, or from your phone, run `npm run wifi` instead (see **Use it on your Wi-Fi**).
+
+A backup leaves out what can be fetched again: the catalogue, creator-video results and saved coin prices. Coin prices
+come back by themselves; the others need the pipeline (see `pipeline/README.md`). "Ask Claude" is set up separately on each
+computer (see **Crypto**).
+
 ## Sell targets
 
 On an item's page, **Sell target** takes a price and tells you (on the dashboard, and by the alert
